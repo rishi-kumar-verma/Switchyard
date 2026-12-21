@@ -1,0 +1,21 @@
+{
+  "items": [
+    { "id": "postgres", "kind": "service", "name": "PostgreSQL 15", "group": "Databases", "service": "postgresql-x64-15", "port": 5432, "include": true,
+      "log": { "folder": "C:\\Program Files\\PostgreSQL\\15\\data\\log", "pattern": "^postgresql-.*\\.log$" } },
+    { "id": "pgagent", "kind": "service", "name": "pgAgent", "group": "Databases", "service": "pgagent-pg15", "requires": ["postgres"], "include": true },
+    { "id": "mongodb", "kind": "service", "name": "MongoDB", "group": "Databases", "service": "MongoDB", "port": 27017, "include": true,
+      "log": { "file": "C:\\Program Files\\MongoDB\\Server\\7.0\\log\\mongod.log" } },
+    { "id": "apache", "kind": "service", "name": "Apache", "group": "WAMP", "service": "wampapache64", "port": 80, "include": false,
+      "log": { "file": "C:\\wamp64\\logs\\apache_error.log" } },
+    { "id": "mysql", "kind": "service", "name": "MySQL", "group": "WAMP", "service": "wampmysqld64", "port": 3306, "include": false,
+      "log": { "file": "C:\\wamp64\\logs\\mysql.log" } },
+    { "id": "mariadb", "kind": "service", "name": "MariaDB", "group": "WAMP", "service": "wampmariadb64", "port": 3307, "include": false,
+      "log": { "file": "C:\\wamp64\\logs\\mariadb.log" } },
+    { "id": "docker", "kind": "docker", "name": "Docker Desktop", "group": "Docker", "include": false },
+    { "id": "vscode", "kind": "app", "name": "VS Code", "group": "Apps", "exe": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", "include": false },
+    { "id": "android-studio", "kind": "app", "name": "Android Studio", "group": "Apps", "exe": "C:\\Program Files\\Android\\Android Studio\\bin\\studio64.exe", "include": false },
+    { "id": "postman", "kind": "app", "name": "Postman", "group": "Apps", "exe": "%LOCALAPPDATA%\\Postman\\Postman.exe", "include": false },
+    { "id": "pgadmin", "kind": "app", "name": "pgAdmin 4", "group": "Apps", "exe": "C:\\Program Files\\pgAdmin 4\\runtime\\pgAdmin4.exe", "include": false },
+    { "id": "compass", "kind": "app", "name": "MongoDB Compass", "group": "Apps", "exe": "%LOCALAPPDATA%\\MongoDBCompass\\MongoDBCompass.exe", "include": false }
+  ]
+}
