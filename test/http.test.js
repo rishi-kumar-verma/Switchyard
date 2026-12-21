@@ -199,6 +199,15 @@ test('streams state: everything first, then each change, and polls only while wa
   assert.equal(polls, after);
 });
 
+test('never shows a running tool as stopped, not even in the first update', async (t) => {
+  const { stream, state } = await setup(t);
+  state.set('mysql', 'running');
+  const events = stream('/api/events');
+  await until(() => events.messages.length >= 1);
+  assert.equal(events.messages[0].items.find((i) => i.id === 'mysql').state, 'running');
+  events.close();
+});
+
 test('streams a log: recent lines first, then new ones', async (t) => {
   const { stream, manager } = await setup(t);
   manager.log('vscode', 'before');

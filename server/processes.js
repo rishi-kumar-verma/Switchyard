@@ -21,12 +21,6 @@ const csvRows = (stdout) => stdout.split(/\r?\n/).flatMap((line) => {
   return match ? [{ name: match[1], pid: Number(match[2]) }] : [];
 });
 
-/** Lower-case names of all running programs, or null if Windows did not answer. */
-export async function runningPrograms(run) {
-  const { code, stdout } = await run('tasklist.exe', ['/FO', 'CSV', '/NH']);
-  return code === 0 ? new Set(csvRows(stdout).map((row) => row.name.toLowerCase())) : null;
-}
-
 export function isAlive(pid) {
   try {
     process.kill(pid, 0);

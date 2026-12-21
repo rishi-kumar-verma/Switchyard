@@ -1,2 +1,98 @@
 <!doctype html>
-<meta name="panel-token" content="__PANEL_TOKEN__">
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="panel-token" content="__PANEL_TOKEN__">
+  <title>Dev panel</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg hidden>
+    <symbol id="i-restart" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2v3h-3" /></symbol>
+    <symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></symbol>
+  </svg>
+
+  <header class="top">
+    <h1>Dev panel</h1>
+    <p id="summary" class="muted"></p>
+    <div class="top-actions">
+      <button id="start-all" class="primary">Start all</button>
+      <button id="stop-all">Stop all</button>
+      <button id="shut-down" class="quiet">Shut down panel</button>
+    </div>
+  </header>
+
+  <div id="message" class="message" hidden>
+    <div id="message-text" role="status" aria-atomic="true"></div>
+    <button id="message-close" class="icon quiet" aria-label="Dismiss message"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+
+  <main>
+    <nav class="tools" aria-label="Tools">
+      <p class="column-note muted">Ticked tools are included in Start all and Stop all.</p>
+      <div id="groups"></div>
+    </nav>
+
+    <section class="detail" aria-labelledby="detail-name">
+      <div class="detail-head">
+        <div class="detail-title">
+          <h2 id="detail-name">Loading</h2>
+          <p id="detail-state" class="state"></p>
+        </div>
+        <div id="detail-actions" class="detail-actions"></div>
+        <p id="detail-problem" class="problem" hidden></p>
+        <dl id="detail-facts" class="facts"></dl>
+      </div>
+
+      <div class="log-tools">
+        <label class="search"><span class="visually-hidden">Search this log</span><input id="search" type="search" placeholder="Search this log" autocomplete="off" spellcheck="false"></label>
+        <span id="search-count" class="muted" role="status"></span>
+        <button id="pause" aria-pressed="false">Pause</button>
+        <button id="clear" title="Clears this view only. Log files are not changed.">Clear view</button>
+      </div>
+      <div class="log-frame">
+        <div id="log" class="log" role="log" aria-live="off" aria-label="Log" tabindex="0"></div>
+        <p id="log-empty" class="log-empty muted" hidden></p>
+        <button id="jump" class="jump" hidden>Jump to latest</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="project-dialog" aria-labelledby="project-title">
+    <form id="project-form" novalidate>
+      <h2 id="project-title">Add project</h2>
+      <label>Project folder
+        <input name="folder" required placeholder="C:\projects\my-shop" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Name
+        <input name="name" required maxlength="60" autocomplete="off">
+      </label>
+      <label>Command that starts it
+        <input name="command" class="mono" required placeholder="npm run dev" autocomplete="off" spellcheck="false">
+      </label>
+      <div id="suggestions" class="suggestions" hidden><span class="muted">From package.json:</span></div>
+      <label>Port <span class="muted">Optional. The panel warns you if it is already in use.</span>
+        <input name="port" class="mono short" inputmode="numeric" placeholder="3000" autocomplete="off">
+      </label>
+      <p id="project-error" class="problem" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save project</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button type="button" data-close autofocus>Cancel</button>
+      <button type="button" id="confirm-yes" class="danger"></button>
+    </div>
+  </dialog>
+</body>
+</html>

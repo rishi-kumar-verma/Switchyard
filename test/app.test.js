@@ -6,18 +6,20 @@ const code = { id: 'vscode', name: 'VS Code', exe: '%LOCALAPPDATA%\\Code\\Code.e
 
 function setup({ open = [], installed = true, closes = true, launches = true } = {}) {
   const programs = new Set(open);
+  let looks = 0;
   const calls = [];
   const launched = [];
   const run = async (file, args) => {
     calls.push([file, ...args].join(' '));
     if (file === 'taskkill.exe' && (closes || args.includes('/F'))) programs.delete(args[1]);
-    return { code: 0, stdout: [...programs].map((p) => `"${p}","1","Console","1","8 K"`).join('\r\n'), stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
   };
+  const names = async () => { looks++; return new Set([...programs].map((p) => p.toLowerCase().replace(/\.exe$/, ''))); };
   const adapter = createAppAdapter({
-    run, pollMs: 1, timeoutMs: 30, env: { LOCALAPPDATA: 'C:\\L' }, exists: () => installed,
+    run, programs: names, pollMs: 1, timeoutMs: 30, env: { LOCALAPPDATA: 'C:\\L' }, exists: () => installed,
     launch: async (exe) => { launched.push(exe); if (launches) programs.add('Code.exe'); },
   });
-  return { adapter, calls, launched };
+  return { adapter, calls, launched, looks: () => looks };
 }
 const state = async (adapter) => (await adapter.status([code])).get('vscode').state;
 
@@ -33,9 +35,9 @@ test('is unavailable when not installed', async () => {
 });
 
 test('looks at the process list once for all apps', async () => {
-  const { adapter, calls } = setup();
+  const { adapter, looks } = setup();
   await adapter.status([code, { ...code, id: 'b' }, { ...code, id: 'c' }]);
-  assert.equal(calls.length, 1);
+  assert.equal(looks(), 1);
 });
 
 test('starts the program from its full path', async () => {
@@ -51,7 +53,7 @@ test('reports an app that does not open', async () => {
 test('stop asks the app to close and never forces it', async () => {
   const { adapter, calls } = setup({ open: ['Code.exe'] });
   assert.deepEqual(await adapter.stop(code), { stillOpen: false });
-  assert.deepEqual(calls.filter((c) => c.startsWith('taskkill')), ['taskkill.exe /IM Code.exe']);
+  assert.deepEqual(calls, ['taskkill.exe /IM Code.exe']);
 });
 
 test('stop says when the app is still open', async () => {
@@ -64,4 +66,9 @@ test('force stop ends the app', async () => {
   const { adapter } = setup({ open: ['Code.exe'], closes: false });
   await adapter.forceStop(code);
   assert.equal(await state(adapter), 'stopped');
+});
+
+test('is unavailable when Windows does not list the programs', async () => {
+  const adapter = createAppAdapter({ run: async () => ({}), programs: async () => null, exists: () => true });
+  assert.equal(await state(adapter), 'unavailable');
 });

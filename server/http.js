@@ -59,12 +59,17 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
     else timer = null;
   }
 
-  function streamState(res) {
+  async function streamState(res) {
+    let closed = false;
+    res.once('close', () => { closed = true; });
+    // Nothing is polled while no page is open, so what is known may be old. Check first.
+    await manager.poll();
+    if (closed) return;
     const send = openStream(res);
     const off = manager.onChange(() => send(snapshot()));
     send(snapshot());
     watchers++;
-    timer ??= setTimeout(pollLoop, 0);
+    timer ??= setTimeout(pollLoop, pollMs);
     res.once('close', () => {
       off();
       watchers--;

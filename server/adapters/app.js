@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { UserError } from '../errors.js';
-import { childEnv, expandPath, runningPrograms, wait } from '../processes.js';
+import { childEnv, expandPath, wait } from '../processes.js';
 
 function launchDetached(exe) {
   return new Promise((resolve, reject) => {
@@ -15,17 +15,21 @@ function launchDetached(exe) {
   });
 }
 
-/** Opens and closes desktop apps. An app counts as running while its program name does. */
+/**
+ * Opens and closes desktop apps. An app counts as running while its program name does.
+ * `programs` answers with the names from createProgramList.
+ */
 export function createAppAdapter({
-  run, pollMs = 500, timeoutMs = 10000, env = process.env, exists = existsSync, launch = launchDetached,
+  run, programs, pollMs = 500, timeoutMs = 10000, env = process.env, exists = existsSync, launch = launchDetached,
 }) {
   const exePath = (item) => expandPath(item.exe, env);
   const program = (item) => win32.basename(exePath(item));
+  const listedIn = (names, item) => names.has(program(item).toLowerCase().replace(/\.exe$/, ''));
 
   async function isOpen(item) {
-    const programs = await runningPrograms(run);
-    if (!programs) throw new UserError('Windows did not list the running programs. Try again.', 502);
-    return programs.has(program(item).toLowerCase());
+    const names = await programs();
+    if (!names) throw new UserError('Windows did not list the running programs. Try again.', 502);
+    return listedIn(names, item);
   }
 
   async function becomes(item, open) {
@@ -39,11 +43,11 @@ export function createAppAdapter({
 
   return {
     async status(items) {
-      const programs = await runningPrograms(run);
+      const names = await programs();
       return new Map(items.map((item) => {
         if (!exists(exePath(item))) return [item.id, { state: 'unavailable', detail: 'Not installed' }];
-        if (!programs) return [item.id, { state: 'unavailable', detail: 'Windows did not list the running programs' }];
-        return [item.id, { state: programs.has(program(item).toLowerCase()) ? 'running' : 'stopped' }];
+        if (!names) return [item.id, { state: 'unavailable', detail: 'Windows did not list the running programs' }];
+        return [item.id, { state: listedIn(names, item) ? 'running' : 'stopped' }];
       }));
     },
     async start(item) {

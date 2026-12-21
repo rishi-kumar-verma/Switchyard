@@ -23,7 +23,7 @@ repository instead of repeating it here.
 - No npm dependencies and no build step.
 - Listen on `127.0.0.1` only. Port 4600, or `DEVPANEL_PORT` for tests.
 - User data goes in `data/`, or `DEVPANEL_DATA` for tests. Git ignores it.
-- No PowerShell in polling. `sc.exe`, `tasklist`, `docker` and `netstat` only.
+- Never launch PowerShell on each poll. One helper stays open to list programs.
 - Request text never reaches a command line, except the project command.
 - Log text is shown with `textContent`, never as HTML.
 - Never stop a program the user did not ask to stop.

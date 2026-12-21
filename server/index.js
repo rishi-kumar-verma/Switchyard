@@ -10,6 +10,7 @@ import { createServiceAdapter } from './adapters/service.js';
 import { createConfig } from './config.js';
 import { createPanelServer } from './http.js';
 import { createManager } from './manager.js';
+import { createProgramList } from './program-list.js';
 import { run } from './run.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -42,10 +43,11 @@ const project = createProjectAdapter({
   onLog: (id, text, stream) => manager.log(id, text, stream),
   onExit: () => manager.poll().catch(() => {}),
 });
+const programList = createProgramList();
 const manager = createManager({
   config,
   adapters: {
-    service: createServiceAdapter({ run }), docker: createDockerAdapter({ run }), project, app: createAppAdapter({ run }),
+    service: createServiceAdapter({ run }), docker: createDockerAdapter({ run }), project, app: createAppAdapter({ run, programs: programList.names }),
   },
 });
 
@@ -55,6 +57,7 @@ async function shutDown() {
   closing = true;
   console.log('Stopping your projects and closing the panel...');
   await manager.shutdown();
+  programList.close();
   process.exit(0);
 }
 

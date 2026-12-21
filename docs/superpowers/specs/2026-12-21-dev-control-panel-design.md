@@ -72,7 +72,8 @@ browser page  <-- fetch and streamed updates -->  HTTP server
 | `server/adapters/service.js` | Windows services through `sc.exe` | command runner |
 | `server/adapters/docker.js` | Docker Desktop and containers | command runner |
 | `server/adapters/project.js` | Dev server processes | process spawning |
-| `server/adapters/app.js` | Desktop apps | command runner |
+| `server/adapters/app.js` | Desktop apps | command runner, program list |
+| `server/program-list.js` | Names of running programs | PowerShell helper |
 | `server/logs/buffer.js` | Last 2,000 lines per tool, with subscribers | nothing |
 | `server/logs/tail.js` | Follows a log file | file system |
 | `public/` | The page | HTTP API |
@@ -88,8 +89,9 @@ touching real services.
 (for example, a container while Docker is stopped).
 
 State is polled every 2 seconds while a page is open, and not otherwise.
-Polling uses `sc.exe query` and one `tasklist` call, never PowerShell, which is
-too slow to launch repeatedly.
+Polling uses `sc.exe query`, `docker ps` and one small PowerShell helper that stays
+open and lists running programs. Measured on this PC, the helper answers in about
+20 ms. `tasklist` takes 1,200 ms, too slow to meet the 3-second target.
 
 ## Behaviour
 

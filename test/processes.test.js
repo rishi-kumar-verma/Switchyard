@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { run } from '../server/run.js';
-import { childEnv, expandPath, isAlive, portOwner, runningPrograms, startTimes } from '../server/processes.js';
+import { childEnv, expandPath, isAlive, portOwner, startTimes } from '../server/processes.js';
 
 test('run reports output and exit code without rejecting', async () => {
   const r = await run(process.execPath, ['-e', 'console.log("hi"); console.error("oops"); process.exit(3)']);
@@ -27,10 +27,6 @@ test('expandPath fills in %NAME% whatever its case, and leaves unknown names', (
 
 test('childEnv drops the setting that makes Electron apps start as plain Node', () => {
   assert.deepEqual(childEnv({ PATH: 'p', ELECTRON_RUN_AS_NODE: '1' }), { PATH: 'p' });
-});
-
-test('runningPrograms lists this Node process', async () => {
-  assert.ok((await runningPrograms(run)).has('node.exe'));
 });
 
 test('isAlive and startTimes tell live processes from missing ones', async () => {
