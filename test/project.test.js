@@ -131,3 +131,12 @@ test('shutdown stops every project', async (t) => {
   await adapter.shutdown();
   await until(() => !isAlive(pid), { what: 'the child process to end' });
 });
+
+test('forget deletes the saved output of a removed project', async (t) => {
+  const { adapter, project, dir } = setup(t);
+  await adapter.start(project('echo hi'));
+  await until(() => existsSync(join(dir, 'logs', 'project-web.log')));
+  adapter.forget('project-web');
+  assert.equal(existsSync(join(dir, 'logs', 'project-web.log')), false);
+  assert.deepEqual(adapter.history('project-web'), []);
+});

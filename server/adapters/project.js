@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { UserError } from '../errors.js';
 import { readLines } from '../logs/lines.js';
@@ -138,6 +138,12 @@ export function createProjectAdapter({ run, dataDir, settleMs = 1500, onLog = ()
       } catch {
         return [];
       }
+    },
+    /** Deletes the saved output of a removed project. */
+    forget(id) {
+      files.delete(id);
+      failures.delete(id);
+      for (const path of [logPath(id), `${logPath(id)}.1`]) rmSync(path, { force: true });
     },
     async shutdown() {
       await Promise.allSettled([...running.keys()].map((id) => stop({ id, name: id })));
