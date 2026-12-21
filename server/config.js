@@ -1,13 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
-
-/** An error whose message is meant for the user, with the HTTP status to send. */
-export class UserError extends Error {
-  constructor(message, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+import { UserError } from './errors.js';
 
 const clean = (value) => (typeof value === 'string' ? value.trim() : '');
 
