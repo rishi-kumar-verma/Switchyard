@@ -10,7 +10,7 @@ const NOT_INSTALLED = 1060;
 const ALREADY = { start: 1056, stop: 1062 };
 const GOAL = { start: 'running', stop: 'stopped' };
 
-const SETUP_NEEDED = 'Windows refused: your account may not control this service yet. Run scripts\\setup-permissions.ps1 once, then try again.';
+const SETUP_NEEDED = 'Windows refused: your account may not control this service yet. Double-click setup-permissions.cmd in the panel folder once, then try again.';
 
 /** Controls Windows services through sc.exe. */
 export function createServiceAdapter({ run, pollMs = 400, timeoutMs = 30000 }) {

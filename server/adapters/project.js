@@ -50,7 +50,7 @@ export function createProjectAdapter({ run, dataDir, settleMs = 1500, onLog = ()
     if (item.port) {
       const owner = await portOwner(run, item.port);
       if (owner) {
-        throw new UserError(`Port ${item.port} is already in use by ${owner.name} (process ${owner.pid}). Close it, or change this project's port.`, 409);
+        throw new UserError(`Port ${item.port} is already in use by ${owner.name} (process ${owner.pid}). Close it, or change this project's port.`);
       }
     }
 
