@@ -1,7 +1,7 @@
 # Dev control panel: design
 
 Date: 2026-12-21
-Status: design approved in chat; written spec awaiting review
+Status: approved and built
 
 ## Purpose
 
@@ -79,7 +79,8 @@ browser page  <-- fetch and streamed updates -->  HTTP server
 | `public/` | The page | HTTP API |
 
 Each adapter offers the same four functions: `status`, `start`, `stop` and
-`logs`. The app adapter adds `forceStop`. The command runner is passed in, so adapters can be tested without
+`logs` (the last one only where the tool has output of its own). The app adapter
+adds `forceStop`. The command runner is passed in, so adapters can be tested without
 touching real services.
 
 ### States
@@ -91,7 +92,8 @@ touching real services.
 State is polled every 2 seconds while a page is open, and not otherwise.
 Polling uses `sc.exe query`, `docker ps` and one small PowerShell helper that stays
 open and lists running programs. Measured on this PC, the helper answers in about
-20 ms. `tasklist` takes 1,200 ms, too slow to meet the 3-second target.
+20 ms. `tasklist` takes 1,200 ms, too slow to meet the 3-second target. Docker gets
+2.5 seconds to answer. If it does not, its last known state is kept.
 
 ## Behaviour
 
@@ -176,7 +178,8 @@ The panel can run commands, so other websites and devices must not reach it.
 
 ### One-time permission setup
 
-`scripts/setup-permissions.ps1` is run by the user and shows one admin prompt.
+`setup-permissions.cmd` runs `scripts/setup-permissions.ps1`. The user runs it, and
+it shows one admin prompt. With `-Preview` it only shows what would change.
 For the six services only, it:
 
 1. Saves the current permissions to `data/service-permissions-backup.json`. An
@@ -213,7 +216,9 @@ invalid, the panel shows the error and leaves the file alone.
 | `PUT /api/items/:id/include` | Set the Start all tick box |
 | `POST /api/start-all`, `/api/stop-all` | Control all ticked tools |
 | `POST /api/projects`, `PUT` and `DELETE /api/projects/:id` | Manage projects |
+| `POST /api/project-scripts` | Suggest commands from a folder's `package.json` |
 | `POST /api/shutdown` | Shut down the panel |
+| `GET /api/ping` | Lets a second launch recognise a running panel. Needs no token and reveals nothing else |
 
 Deleting a project removes it from the panel only. Its folder is untouched.
 

@@ -22,6 +22,7 @@ function toContainer(line) {
 /** Controls Docker Desktop and its containers through docker.exe. */
 export function createDockerAdapter({ run, spawn = nodeSpawn }) {
   let found = [];
+  let last = { state: 'stopped' };
 
   async function docker(args, timeoutMs) {
     const result = await run('docker.exe', args, { timeoutMs });
@@ -33,10 +34,12 @@ export function createDockerAdapter({ run, spawn = nodeSpawn }) {
 
   return {
     async status(items) {
-      const { code, stdout, missing } = await run('docker.exe', ['ps', '--all', '--format', 'json'], { timeoutMs: 8000 });
+      // All tools are refreshed together, so a slow Docker may not hold up the others.
+      const { code, stdout, missing, timedOut } = await run('docker.exe', ['ps', '--all', '--format', 'json'], { timeoutMs: 2500 });
+      if (timedOut) return new Map(items.map((item) => [item.id, { ...last, detail: 'Docker is not answering at the moment' }]));
       found = code === 0 ? stdout.split(/\r?\n/).filter(Boolean).map(toContainer) : [];
-      const status = missing ? { state: 'unavailable', detail: 'Not installed' } : { state: code === 0 ? 'running' : 'stopped' };
-      return new Map(items.map((item) => [item.id, status]));
+      last = missing ? { state: 'unavailable', detail: 'Not installed' } : { state: code === 0 ? 'running' : 'stopped' };
+      return new Map(items.map((item) => [item.id, last]));
     },
     /** Containers seen by the last status call. */
     containers: () => found,

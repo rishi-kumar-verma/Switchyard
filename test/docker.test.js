@@ -85,3 +85,16 @@ test('follows container logs line by line until told to stop', async () => {
   follower.stop();
   await until(() => ended);
 });
+
+test('when Docker is slow to answer, keeps the last known state instead of calling it stopped', async () => {
+  const limits = [];
+  const answers = [{ code: 0, stdout: row({}), stderr: '' }, { code: -1, stdout: '', stderr: '', timedOut: true }, OFF];
+  const adapter = createDockerAdapter({ run: async (_file, _args, { timeoutMs }) => { limits.push(timeoutMs); return answers.shift(); } });
+  await adapter.status([docker]);
+  const slow = (await adapter.status([docker])).get('docker');
+  assert.equal(slow.state, 'running');
+  assert.match(slow.detail, /not answering/);
+  assert.equal(adapter.containers().length, 1);
+  assert.equal(await engine(adapter), 'stopped');
+  assert.ok(limits.every((ms) => ms <= 2500), 'a slow Docker must not hold up the other tools');
+});
