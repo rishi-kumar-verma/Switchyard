@@ -218,7 +218,7 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
     if (!hostAllowed(req.headers, port)) throw new UserError('Refused: unexpected host.', 403);
 
     const path = req.url.split('?')[0];
-    if (req.method === 'GET' && path === '/api/ping') return sendJson(res, 200, { app: 'devpanel' });
+    if (req.method === 'GET' && path === '/api/ping') return sendJson(res, 200, { app: 'switchyard' });
     if (req.method === 'GET' && Object.hasOwn(files, path)) return sendFile(res, path);
 
     const refusal = checkRequest({ method: req.method, headers: req.headers, token, port });

@@ -245,7 +245,7 @@ test('shut down answers first, then closes the panel', async (t) => {
 
 test('ping identifies the panel without giving anything away', async (t) => {
   const { request } = await setup(t);
-  assert.deepEqual((await request('GET', '/api/ping', { headers: { 'x-panel-token': null } })).json, { app: 'devpanel' });
+  assert.deepEqual((await request('GET', '/api/ping', { headers: { 'x-panel-token': null } })).json, { app: 'switchyard' });
 });
 
 const detector = {

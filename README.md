@@ -1,4 +1,4 @@
-# Dev panel
+# Switchyard
 
 One local page that starts, stops and shows logs for the development tools on your PC.
 It works on any Windows 10 or 11 PC and finds the tools by itself, whatever their
@@ -11,13 +11,13 @@ You need [Node.js](https://nodejs.org) 22 or newer. There is nothing else to ins
 
 1. Copy this folder to the PC, for example with Git. Leave out `data/`: it holds the
    settings of one PC.
-2. Double-click `start-devpanel.cmd`. The page opens at <http://localhost:4600>.
+2. Double-click `start-switchyard.cmd`. The page opens at <http://localhost:4600>.
    `create-shortcut.cmd` puts a shortcut on your desktop.
 3. **Once:** choose **Allow control** on the page and approve the Windows prompt. This
    lets your account start and stop the database and web server services that were
    found. Without it, everything else works. `setup-permissions.cmd` does the same.
 
-A small window named "Dev panel" stays open while the panel runs. Closing it, or
+A small window named "Switchyard" stays open while the panel runs. Closing it, or
 choosing **Shut down panel**, stops the projects you started from the panel.
 Databases, containers and apps keep running.
 
@@ -82,7 +82,7 @@ can then start or stop it too. After installing another database, allow control 
 
 - The services, apps and version checks it knows are in `server/catalog.json`. One line
   adds a tool.
-- Another port: set `DEVPANEL_PORT` before starting.
+- Another port: set `SWITCHYARD_PORT` before starting.
 - Run the tests: `npm test`
 - Design: `docs/superpowers/specs/2026-12-21-dev-control-panel-design.md` and
   `docs/superpowers/specs/2026-12-22-containers-and-page-design.md`, and

@@ -21,7 +21,7 @@ let pipeNumber = 0;
 
 /** A real HTTP server on a real named pipe, standing in for the engine. */
 async function engineOn(t, handle, { ran = OK, installed = true } = {}) {
-  const pipe = `devpanel-test-${process.pid}-${++pipeNumber}`;
+  const pipe = `switchyard-test-${process.pid}-${++pipeNumber}`;
   const asked = [];
   const server = createServer((req, res) => {
     asked.push(`${req.method} ${req.url}`);

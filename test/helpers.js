@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export function tempDir(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'devpanel-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'switchyard-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return dir;
 }

@@ -41,7 +41,7 @@ export function createPorts({ run, details, env = process.env, self = process.pi
       else if (RELAYS.test(program.name)) keep = 'Belongs to containers or WSL';
       else if (program.session === 0) keep = 'A Windows service';
       else if (!program.started) keep = 'Runs as administrator';
-      return { ...l, program: l.pid === self ? 'Dev panel' : program?.name ?? 'Windows', path, started: program?.started ?? null, system: system && !tool, tool: tool ? { id: tool.id, name: tool.name } : null, keep };
+      return { ...l, program: l.pid === self ? 'Switchyard' : program?.name ?? 'Windows', path, started: program?.started ?? null, system: system && !tool, tool: tool ? { id: tool.id, name: tool.name } : null, keep };
     });
   }
 

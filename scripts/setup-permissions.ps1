@@ -66,7 +66,7 @@ try {
 
   Write-Host ''
   if ($failed) { Write-Host "$failed service(s) could not be changed. The others are ready." -ForegroundColor Red }
-  else { Write-Host 'Ready. The Dev panel can now start and stop these services.' -ForegroundColor Green }
+  else { Write-Host 'Ready. Switchyard can now start and stop these services.' -ForegroundColor Green }
   Write-Host 'To reverse this, run undo-permissions.cmd.'
   Read-Host 'Press Enter to close'
 } catch {

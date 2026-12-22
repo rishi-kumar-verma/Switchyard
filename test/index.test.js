@@ -18,7 +18,7 @@ async function freePort() {
 }
 
 function launch(t, port, dir) {
-  const child = spawn(process.execPath, [entry], { env: { ...process.env, DEVPANEL_PORT: String(port), DEVPANEL_DATA: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [entry], { env: { ...process.env, SWITCHYARD_PORT: String(port), SWITCHYARD_DATA: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.stdout.on('data', (c) => { output += c; });
   child.stderr.on('data', (c) => { output += c; });

@@ -115,7 +115,7 @@ $('shut-down').onclick = async () => {
   shutDown = true;
   try {
     await api('POST', '/api/shutdown');
-    showMessage('The panel is shut down. Open it again with start-devpanel.cmd or its shortcut, then reload this page.');
+    showMessage('The panel is shut down. Open it again with start-switchyard.cmd or its shortcut, then reload this page.');
     $('pages').inert = true;
     document.querySelector('.top-actions').inert = true;
     document.querySelector('.nav').inert = true;
@@ -637,7 +637,7 @@ async function connect() {
       if (!lost) console.warn('Live updates ended:', error); // the message is shown below
     }
     if (shutDown) return;
-    if (!lost) showMessage('The panel is not running, so this page is out of date. Open it with start-devpanel.cmd or its shortcut. This page reconnects by itself.', true);
+    if (!lost) showMessage('The panel is not running, so this page is out of date. Open it with start-switchyard.cmd or its shortcut. This page reconnects by itself.', true);
     lost = true;
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }

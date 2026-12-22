@@ -5,7 +5,7 @@ import { wait } from './processes.js';
 export function createPermissions({ run, root, services, account, onChange = () => {}, everyMs = 3000, forMs = 300000, launch }) {
   let missing = [];
   let waiting = false;
-  launch ??= () => spawn('cmd.exe', ['/d', '/c', 'start', 'Dev panel setup', 'setup-permissions.cmd'], { cwd: root, detached: true, stdio: 'ignore' }).unref();
+  launch ??= () => spawn('cmd.exe', ['/d', '/c', 'start', 'Switchyard setup', 'setup-permissions.cmd'], { cwd: root, detached: true, stdio: 'ignore' }).unref();
 
   async function check() {
     const { sid, admin } = account();

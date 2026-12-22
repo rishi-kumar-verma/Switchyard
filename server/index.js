@@ -19,8 +19,8 @@ import { run } from './run.js';
 import { createSystemInfo } from './system.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const port = Number(process.env.DEVPANEL_PORT ?? 4600);
-const dataDir = process.env.DEVPANEL_DATA ?? join(root, 'data');
+const port = Number(process.env.SWITCHYARD_PORT ?? 4600);
+const dataDir = process.env.SWITCHYARD_DATA ?? join(root, 'data');
 const url = `http://localhost:${port}`;
 
 function openBrowser() {
@@ -34,7 +34,7 @@ function panelAlreadyRunning() {
     const request = get({ host: '127.0.0.1', port, path: '/api/ping', headers: { host: `localhost:${port}` }, timeout: 2000 }, (res) => {
       let text = '';
       res.on('data', (chunk) => { text += chunk; });
-      res.on('close', () => resolve(text === '{"app":"devpanel"}'));
+      res.on('close', () => resolve(text === '{"app":"switchyard"}'));
       setTimeout(() => res.destroy(), 2000).unref();
     });
     request.on('timeout', () => request.destroy());
@@ -94,7 +94,7 @@ server.once('error', async (error) => {
 
 server.listen(port, '127.0.0.1', async () => {
   await project.recover();
-  console.log(`Dev panel is running at ${url}`);
+  console.log(`Switchyard is running at ${url}`);
   console.log('Keep this window open. Closing it also stops the projects started from the panel.');
   if (config.error) console.error(config.error);
   const { rest } = await detector.refresh();

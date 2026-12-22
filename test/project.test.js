@@ -88,7 +88,7 @@ describe('projects', { concurrency: 4 }, () => {
 
   test('explains a missing folder', async (t) => {
     const { adapter, project } = setup(t);
-    await assert.rejects(adapter.start(project('echo x', { folder: 'C:\\devpanel\\nope' })), /Folder not found/);
+    await assert.rejects(adapter.start(project('echo x', { folder: 'C:\\switchyard\\nope' })), /Folder not found/);
   });
 
   test('starting twice does not run it twice', async (t) => {

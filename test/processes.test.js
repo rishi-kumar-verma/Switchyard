@@ -10,12 +10,12 @@ test('run reports output and exit code without rejecting', async () => {
 });
 
 test('run keeps Windows exit codes above 255', async () => {
-  const r = await run('sc.exe', ['query', 'devpanel-no-such-service']);
+  const r = await run('sc.exe', ['query', 'switchyard-no-such-service']);
   assert.equal(r.code, 1060);
 });
 
 test('run reports a missing program and a timeout', async () => {
-  assert.equal((await run('devpanel-no-such-program.exe', [])).missing, true);
+  assert.equal((await run('switchyard-no-such-program.exe', [])).missing, true);
   const slow = await run(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { timeoutMs: 200 });
   assert.equal(slow.timedOut, true);
 });

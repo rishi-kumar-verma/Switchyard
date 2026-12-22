@@ -56,7 +56,7 @@ export function createAlerts({ onOpen }) {
       if (!wanted()) return;
       for (const f of found) {
         // The tag makes two open tabs show it once.
-        const note = new Notification(f.name, { body: f.text, tag: `devpanel ${f.id}`, icon: '/icon.svg' });
+        const note = new Notification(f.name, { body: f.text, tag: `switchyard ${f.id}`, icon: '/icon.svg' });
         note.onclick = () => { window.focus(); onOpen(f.id); note.close(); };
       }
     },
