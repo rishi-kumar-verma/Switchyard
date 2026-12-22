@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { countStates, countTabs, opensInBrowser, shortName, visibleIds } from '../public/filter.js';
+import { CPU, MEMORY, addUsage, axisTop, formatBytes, formatPercent, latest, seriesOf } from '../public/usage.js';
 import { continues, levelOf } from '../public/log-level.js';
 
 const ITEMS = [
@@ -82,4 +83,22 @@ test('closes a live connection when the page cannot use what it received', async
   globalThis.fetch = async () => ({ ok: true, body });
   await assert.rejects(readStream('/api/events', () => { throw new Error('page error'); }), /page error/);
   assert.equal(closed, true);
+});
+
+test('adds up usage over containers, keeps gaps, and skips samples it already has', () => {
+  addUsage([{ t: 1000, points: { a: [null, 10, 0, 0], b: [null, 5, 0, 0] } }, { t: 2000, points: { a: [3, 10, 0, 0], b: [4, 5, 0, 0] } }]);
+  addUsage([{ t: 2000, points: { a: [99, 99, 0, 0] } }, { t: 3000, points: { a: [1, 20, 0, 0] } }]);
+  assert.deepEqual(seriesOf(['a', 'b'], CPU), [[1000, null], [2000, 7], [3000, 1]]);
+  assert.equal(latest(['a', 'b'], MEMORY), 20);
+  assert.equal(latest(['b'], MEMORY), null);
+  addUsage([{ t: 302500, points: {} }]);
+  assert.deepEqual(seriesOf(['a'], CPU).map((p) => p[0]), [3000, 302500]);
+});
+
+test('writes amounts briefly and ends the axis on a round number', () => {
+  assert.deepEqual([0, 900, 1536, 209276928, 1024 ** 3 * 2].map(formatBytes), ['0 B', '900 B', '1.5 KB', '200 MB', '2.0 GB']);
+  assert.deepEqual([0, 12.345, 250].map(formatPercent), ['0.0%', '12.3%', '250%']);
+  assert.deepEqual([axisTop(0), axisTop(3.2), axisTop(10), axisTop(130)], [1, 5, 10, 200]);
+  assert.equal(axisTop(209276928, { bytes: true }), 200 * 1024 ** 2);
+  assert.equal(axisTop(800 * 1024 ** 2, { bytes: true }), 1000 * 1024 ** 2);
 });

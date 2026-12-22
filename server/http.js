@@ -9,7 +9,7 @@ const MAX_BODY = 16 * 1024;
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  ...Object.fromEntries(['app.js', 'dom.js', 'api.js', 'theme.js', 'filter.js', 'log-level.js', 'log-view.js'].map((name) => [`/${name}`, [name, 'text/javascript; charset=utf-8']])),
+  ...Object.fromEntries(['app.js', 'dom.js', 'api.js', 'theme.js', 'filter.js', 'log-level.js', 'log-view.js', 'chart.js', 'usage.js', 'overview.js'].map((name) => [`/${name}`, [name, 'text/javascript; charset=utf-8']])),
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
 const HEADERS = {
@@ -47,9 +47,11 @@ function openStream(res) {
 }
 
 /** The web server: the page, the JSON API and the live streams. */
-export function createPanelServer({ manager, config, token, publicDir, onShutdown, pollMs = 2000 }) {
+export function createPanelServer({ manager, config, token, publicDir, onShutdown, pollMs = 2000, usageMs = 3000 }) {
   let watchers = 0;
   let timer = null;
+  let usageTimer = null;
+  const usageSenders = new Set();
 
   const snapshot = () => ({ items: manager.list(), configError: config.error });
 
@@ -57,6 +59,13 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
     await manager.poll().catch(() => {});
     if (watchers > 0) timer = setTimeout(pollLoop, pollMs);
     else timer = null;
+  }
+
+  /** Usage is only read while a page is open. */
+  async function usageLoop() {
+    const sample = await manager.usage.sample().catch(() => null);
+    if (sample) for (const send of usageSenders) send({ usage: [sample] });
+    usageTimer = usageSenders.size ? setTimeout(usageLoop, usageMs) : null;
   }
 
   async function streamState(res) {
@@ -68,10 +77,14 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
     const send = openStream(res);
     const off = manager.onChange(() => send(snapshot()));
     send(snapshot());
+    send({ usage: manager.usage.history() });
+    usageSenders.add(send);
+    usageTimer ??= setTimeout(usageLoop, 0);
     watchers++;
     timer ??= setTimeout(pollLoop, pollMs);
     res.once('close', () => {
       off();
+      usageSenders.delete(send);
       watchers--;
     });
   }
@@ -175,6 +188,9 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
       sendJson(res, known ? error.status : 500, { error: known ? error.message : 'Something went wrong inside the panel. See its window for details.' });
     });
   });
-  server.on('close', () => clearTimeout(timer));
+  server.on('close', () => {
+    clearTimeout(timer);
+    clearTimeout(usageTimer);
+  });
   return server;
 }

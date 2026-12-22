@@ -1,4 +1,5 @@
 import { UserError } from './errors.js';
+import { createUsage } from './usage.js';
 import { buildGroups, startGroup, stopGroup } from './groups.js';
 import { LogBuffer } from './logs/buffer.js';
 import { Tail, newestMatching } from './logs/tail.js';
@@ -356,8 +357,13 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
     };
   }
 
+  const usage = createUsage({
+    read: async () => new Map((await Promise.all(ENGINES.map((kind) => adapters[kind]?.usage?.() ?? new Map()))).flatMap((m) => [...m])),
+  });
+
   return {
     list,
+    usage,
     poll,
     log,
     watchLogs,

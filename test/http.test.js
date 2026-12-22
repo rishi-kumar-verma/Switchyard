@@ -26,7 +26,7 @@ async function setup(t) {
   const config = createConfig({ defaultsPath, userPath: join(dir, 'data', 'config.json') });
   const manager = createManager({ config, adapters: { service: adapter, docker: adapter, podman: adapter, project: adapter, app: adapter } });
   let shutdowns = 0;
-  const server = createPanelServer({ manager, config, token, publicDir, pollMs: 25, onShutdown: () => { shutdowns++; } });
+  const server = createPanelServer({ manager, config, token, publicDir, pollMs: 25, usageMs: 25, onShutdown: () => { shutdowns++; } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
   t.after(() => { server.closeAllConnections(); return new Promise((r) => server.close(r)); });
@@ -191,12 +191,29 @@ test('streams state: everything first, then each change, and polls only while wa
   await until(() => events.messages.length >= 1);
   assert.equal(events.messages[0].items.length, 14);
   state.set('mysql', 'running');
-  await until(() => events.messages.at(-1).items.find((i) => i.id === 'mysql').state === 'running');
+  await until(() => events.messages.findLast((m) => m.items).items.find((i) => i.id === 'mysql').state === 'running');
   events.close();
   await new Promise((r) => setTimeout(r, 60));
   const after = polls;
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(polls, after);
+});
+
+test('sends container usage while a page is open, and what was measured before to a new page', async (t) => {
+  const { stream, manager } = await setup(t);
+  let reads = 0;
+  manager.usage.sample = async () => ({ t: ++reads, points: { a: [1, 2, 3, 4] } });
+  manager.usage.history = () => [{ t: 0, points: {} }];
+  const events = stream('/api/events');
+  const usage = () => events.messages.filter((m) => m.usage).flatMap((m) => m.usage);
+  await until(() => usage().length >= 3);
+  assert.deepEqual(usage()[0], { t: 0, points: {} });
+  assert.deepEqual(usage()[1].points, { a: [1, 2, 3, 4] });
+  events.close();
+  await new Promise((r) => setTimeout(r, 60));
+  const after = reads;
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(reads, after);
 });
 
 test('never shows a running tool as stopped, not even in the first update', async (t) => {

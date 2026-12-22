@@ -186,3 +186,14 @@ test('continues a log from a time, and can pass on when each line was written', 
   assert.deepEqual(lines, [['hi there', 'out', '2026-12-22T04:00:00.5Z']]);
   assert.match(asked[1], /since=1797912000\.000&timestamps=1$/);
 });
+
+test('reads usage of running containers only, and leaves out one that does not answer', async (t) => {
+  const stats = { cpu_stats: { cpu_usage: { total_usage: 7 } }, memory_stats: { usage: 100, stats: { inactive_file: 30 } }, networks: { eth0: { rx_bytes: 1, tx_bytes: 2 }, eth1: { rx_bytes: 10, tx_bytes: 20 } } };
+  const { adapter, asked, status } = await engineOn(t, (req, res) => {
+    if (req.url.startsWith('/containers/json')) return json([container(), container({ Id: 'gone', Names: ['/gone'] }), container({ Id: 'off', Names: ['/off'], State: 'exited', Status: 'Exited (0) 1 day ago' })])(req, res);
+    return json(req.url.includes('gone') ? {} : stats, req.url.includes('gone') ? 404 : 200)(req, res);
+  });
+  await status();
+  assert.deepEqual([...await adapter.usage()], [['container:podman:web', { cpuNs: 7, memory: 70, rx: 11, tx: 22 }]]);
+  assert.ok(!asked.some((a) => a.includes('/off/')));
+});

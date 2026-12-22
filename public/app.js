@@ -2,6 +2,8 @@ import { ApiError, api, itemPath, readStream } from './api.js';
 import { $, el, hideMessage, icon, showMessage } from './dom.js';
 import { TABS, countStates, countTabs, opensInBrowser, shortName, visibleIds } from './filter.js';
 import { watchLog } from './log-view.js';
+import { drawCharts, drawTable } from './overview.js';
+import { addUsage } from './usage.js';
 
 const SECTIONS = ['Projects', 'Databases', 'WAMP', 'Podman', 'Docker', 'Apps'];
 const SECTION_TAB = { Projects: 'projects', Podman: 'containers', Docker: 'containers' };
@@ -20,6 +22,7 @@ const byId = (id) => items.find((i) => i.id === id);
 const iconOf = (item) => icon(item.id === 'apache' ? 'server' : ICONS[item.kind]);
 const canStop = (item) => item.state === 'running';
 const busy = (item) => ['starting', 'stopping', 'unavailable'].includes(item.state);
+const holdsContainers = (item) => isEngine(item) || item.kind === 'group';
 const isEngine = (item) => item.kind === 'docker' || item.kind === 'podman';
 
 // ---- Dialogs
@@ -64,6 +67,7 @@ labelTheme();
 // ---- Actions
 
 async function control(item, action) {
+  const from = selectedId;
   if (isEngine(item) && action !== 'start') {
     const word = action === 'stop' ? 'Stop' : 'Restart';
     const count = items.filter((i) => i.kind === 'container' && i.engine === item.kind && i.state === 'running').length;
@@ -84,7 +88,9 @@ async function control(item, action) {
     await api('POST', itemPath(item.id, action));
   } catch (error) {
     // The reason appears with the tool, next to its log.
-    if (error instanceof ApiError) open(item.id);
+    // A container started from its group's table shows it there.
+    if (error instanceof ApiError && !(item.kind === 'container' && byId(from) && holdsContainers(byId(from)))) open(item.id);
+    else if (error instanceof ApiError) showMessage(`${item.name}: ${error.message}`, true);
     if (!(error instanceof ApiError) || error.status === 409) showMessage(error.message, true);
   }
 }
@@ -365,6 +371,68 @@ function renderDetail() {
   $('detail-facts').replaceChildren(...facts);
 }
 
+// ---- Containers of a group or engine: overview, graphs, and whose log to show
+
+let view = sessionStorage.getItem('view') ?? 'containers';
+let source = null; // the tool or container whose log is shown
+const viewButtons = [...document.querySelectorAll('[data-view]')];
+for (const button of viewButtons) {
+  button.onclick = () => {
+    view = button.dataset.view;
+    sessionStorage.setItem('view', view);
+    renderViews();
+  };
+}
+
+const containersOf = (item) => (item.kind === 'group' ? item.members.map(byId).filter(Boolean) : items.filter((i) => i.kind === 'container' && i.engine === item.kind))
+  .sort((a, b) => (b.state === 'running') - (a.state === 'running') || a.name.localeCompare(b.name));
+
+function renderViews() {
+  const item = byId(selectedId);
+  if (!item) return;
+  const several = holdsContainers(item);
+  const showLogs = !several || view === 'logs';
+  const members = several ? containersOf(item) : [];
+  $('views').hidden = !several;
+  for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.view === view));
+  $('containers').hidden = showLogs;
+  $('log-tools').hidden = $('log-frame').hidden = !showLogs;
+
+  const running = (item.kind === 'container' ? [item] : several && !showLogs ? members : []).filter(canStop).map((i) => i.id);
+  $('charts').hidden = running.length === 0;
+  if (running.length) drawCharts(running);
+
+  if (several && !showLogs) {
+    const label = item.kind === 'group' ? shortName : (i) => i.name;
+    drawTable(members.map((i) => ({ item: i, label: label(i), word: canStop(i) ? WORDS.running + stateText(i) : wordOf(i) })),
+      { onOpen: open, onControl: (id, action) => control(byId(id), action) });
+    $('containers-empty').hidden = members.length > 0;
+    $('containers-empty').textContent = canStop(item) ? `${item.name} has no containers yet.` : `${item.name} is not running. Start it to see its containers.`;
+  }
+  renderSources(item, members);
+}
+
+/** The list that chooses whose log to show, for tools with several containers. */
+function renderSources(item, members) {
+  const select = $('source');
+  $('source-label').hidden = !members.length;
+  const options = [[item.id, item.kind === 'group' ? 'All containers' : `${item.name} itself`], ...members.map((m) => [m.id, item.kind === 'group' ? shortName(m) : m.name])];
+  if (source && !options.some(([id]) => id === source)) showLogOf(item.id);
+  const key = JSON.stringify(options);
+  if (select.dataset.key !== key) {
+    select.dataset.key = key;
+    select.replaceChildren(...options.map(([value, textContent]) => el('option', { value, textContent })));
+  }
+  select.value = source;
+}
+
+function showLogOf(id) {
+  if (source === id) return;
+  source = id;
+  watchLog(byId(id));
+}
+$('source').onchange = (event) => showLogOf(event.target.value);
+
 function select(id) {
   if (id === selectedId) return;
   selectedId = id;
@@ -372,7 +440,8 @@ function select(id) {
   sessionStorage.setItem('selected', id);
   renderList();
   renderDetail();
-  watchLog(byId(id));
+  showLogOf(id);
+  renderViews();
 }
 
 /** Selects a tool on request. Narrow screens show the list and the tool one at a time. */
@@ -454,6 +523,7 @@ function applyState(state) {
   }
   renderList();
   renderDetail();
+  renderViews();
 }
 
 async function connect() {
@@ -463,7 +533,9 @@ async function connect() {
       await readStream('/api/events', (state) => {
         if (lost) hideMessage();
         lost = false;
-        applyState(state);
+        if (state.items) return applyState(state);
+        addUsage(state.usage);
+        renderViews();
       });
     } catch (error) {
       if (!lost) console.warn('Live updates ended:', error); // the message is shown below

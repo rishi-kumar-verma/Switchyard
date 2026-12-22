@@ -49,6 +49,18 @@ function readContainer(c, engine) {
   };
 }
 
+/** The counters of one container. Docker counts cached files as memory, so those are taken off. */
+function readUsage(s) {
+  const networks = Object.values(s.networks ?? {});
+  const sum = (key) => networks.reduce((total, n) => total + (n[key] ?? 0), 0);
+  const memory = s.memory_stats ?? {};
+  return {
+    cpuNs: s.cpu_stats?.cpu_usage?.total_usage ?? 0,
+    memory: Math.max(0, (memory.usage ?? 0) - (memory.stats?.inactive_file ?? 0)),
+    rx: sum('rx_bytes'), tx: sum('tx_bytes'),
+  };
+}
+
 /** Splits an engine log into output and errors. Containers with a terminal send plain text instead of frames. */
 function splitLog(source, out, err) {
   let rest = Buffer.alloc(0);
@@ -151,6 +163,17 @@ export function createEngineAdapter({ run, engine, answerMs = 2500 }) {
     },
     /** Containers seen by the last status call. */
     containers: () => found,
+    /** The usage counters of every running container, by id. One that does not answer is left out. */
+    async usage() {
+      const result = new Map();
+      await Promise.all(found.filter((c) => c.status.state === 'running').map(async ({ item }) => {
+        try {
+          const { status, text } = await call('GET', `/containers/${item.containerId}/stats?stream=false&one-shot=true`, answerMs);
+          if (status === 200) result.set(item.id, readUsage(JSON.parse(text)));
+        } catch { /* it just stopped, or is slow: the graph shows a gap */ }
+      }));
+      return result;
+    },
     start: (item) => (item.kind === 'container' ? controlContainer(item, 'start') : controlEngine('start', 180)),
     stop: (item) => (item.kind === 'container' ? controlContainer(item, 'stop') : controlEngine('stop', 120)),
     /** Streams a container's log. With `since`, continues from that time. With `times`, passes on when each line was written. */

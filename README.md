@@ -24,7 +24,11 @@ Databases, containers and apps keep running.
   done before starting what needs it.
 - **Restart** on a group leaves finished setup containers alone. **Start** on a
   stopped group runs them again.
-- A group's log mixes all its containers. Open one container to see only its log.
+- Choose a group, or Podman or Docker itself, to see all its containers in one table,
+  with graphs of their processor, memory and network use. **Logs** in a row opens that
+  container. The **Logs** tab shows them mixed, or one that you choose from the list.
+- The graphs cover up to five minutes and are only measured while the page is open.
+  100% processor is one core, as in `podman stats`.
 - Stopping Podman or Docker Desktop also stops its containers. The panel asks first.
 - The panel never deletes containers, images or data.
 - It uses the Podman machine `podman-machine-default` and Docker Desktop.

@@ -75,7 +75,23 @@
         <dl id="detail-facts" class="facts"></dl>
       </div>
 
-      <div class="log-tools">
+      <div id="views" class="views" role="group" aria-label="What to show" hidden>
+        <button class="view" data-view="containers">Containers</button>
+        <button class="view" data-view="logs">Logs</button>
+      </div>
+
+      <div id="charts" class="charts" hidden></div>
+
+      <div id="containers" class="containers" hidden>
+        <table id="container-table">
+          <thead><tr><th>Container</th><th title="100% is one processor core">Processor</th><th>Memory</th><th>Port</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+          <tbody id="container-rows"></tbody>
+        </table>
+        <p id="containers-empty" class="none muted" hidden></p>
+      </div>
+
+      <div id="log-tools" class="log-tools">
+        <label id="source-label" hidden><span class="visually-hidden">Log to show</span><select id="source"></select></label>
         <label class="search"><span class="visually-hidden">Search this log</span><input id="search" type="search" placeholder="Search this log" autocomplete="off" spellcheck="false"></label>
         <label><span class="visually-hidden">Lines to show</span><select id="level">
           <option value="all">All lines</option>
@@ -89,7 +105,7 @@
         <button id="download" class="icon" title="Save the lines shown as a file" aria-label="Save the lines shown as a file"><svg aria-hidden="true"><use href="#i-download"/></svg></button>
         <button id="clear" title="Clears this view only. Log files are not changed.">Clear</button>
       </div>
-      <div class="log-frame">
+      <div id="log-frame" class="log-frame">
         <div id="log" class="log" role="log" aria-live="off" aria-label="Log" tabindex="0"></div>
         <p id="log-empty" class="log-empty muted" hidden></p>
         <button id="jump" class="jump" hidden>Jump to latest</button>

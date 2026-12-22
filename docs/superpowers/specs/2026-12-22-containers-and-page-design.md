@@ -30,3 +30,15 @@ and replaces what it says about Docker and the page layout.
   filters, wrapping, copy and download.
 - Light and dark follow Windows until the button is used.
 - Up to 820 px wide, the page shows the list or one tool at a time.
+
+## Usage graphs and logs per container (added the same day)
+
+- While a page is open, the panel reads every running container's counters each 3
+  seconds (`/containers/<id>/stats?one-shot=true`) and turns them into rates in
+  `server/usage.js`. Five minutes are kept in memory. Nothing is written to disk.
+- Usage travels on the existing `/api/events` stream, so it takes no extra connection.
+- A restart, a missing answer or a long pause leaves a gap instead of a made-up value.
+- Groups and engines open on a table of their containers with bars for processor and
+  memory, compared with the busiest one. The graphs above add up the running ones.
+- A container shows its own graphs above its own log.
+- Docker counts cached files as memory. They are taken off, as `docker stats` does.

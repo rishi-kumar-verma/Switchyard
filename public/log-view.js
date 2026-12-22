@@ -60,7 +60,8 @@ function updateStatus() {
 
 function emptyText() {
   if (shownItem?.kind === 'project') return 'No output yet. Start the project to see its output here.';
-  if (['app', 'docker', 'podman'].includes(shownItem?.kind) || shownItem?.id === 'pgagent') return 'This tool has no log to show. Starts and stops appear here.';
+  if (['docker', 'podman'].includes(shownItem?.kind)) return 'Starts and stops of the engine appear here. Choose a container in the list above to see its log.';
+  if (shownItem?.kind === 'app' || shownItem?.id === 'pgagent') return 'This tool has no log to show. Starts and stops appear here.';
   return 'No log lines yet.';
 }
 
