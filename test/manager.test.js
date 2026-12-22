@@ -135,6 +135,22 @@ test('shows starting while it works, and joins a second identical request', asyn
   assert.deepEqual(events, ['start mysql', 'started mysql']);
 });
 
+test('an app that stays open without a window is said to run in the background', async () => {
+  const app = {
+    status: async (items) => new Map(items.map((i) => [i.id, { state: 'running' }])),
+    stop: async () => ({ stillOpen: true, background: true }),
+  };
+  const item = { id: 'code', kind: 'app', name: 'Code', include: true };
+  const m = createManager({ config: { items: () => [item], ticked: () => false, tickedGroups: () => [] }, adapters: { app } });
+  await m.stop('code');
+  const v = m.list()[0];
+  assert.match(v.detail, /running in the background/);
+  assert.doesNotMatch(v.detail, /save/i);
+  assert.equal(v.canForceStop, true);
+  const { failed } = await m.stopAll();
+  assert.match(failed[0].error, /running in the background/);
+});
+
 test('an app that stays open can be force stopped', async () => {
   const { manager, adapter, view, events } = setup({ running: ['code'] });
   adapter.stop = async () => ({ stillOpen: true });

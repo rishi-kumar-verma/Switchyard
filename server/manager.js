@@ -8,6 +8,8 @@ import { Tail, newestMatching } from './logs/tail.js';
 const ENGINES = ['docker', 'podman'];
 const START_ORDER = ['service', ...ENGINES, 'group', 'project', 'app'];
 const DOING = { start: 'starting', stop: 'stopping' };
+const STILL_OPEN = 'Still open. It may be asking you to save your work.';
+const IN_BACKGROUND = 'Its window closed, but it is still running in the background. Force stop ends it.';
 const RECENT_LINES = 500;
 const GROUP_TAIL = 40; // lines of history per container in a group's log
 
@@ -16,7 +18,7 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
   const polled = new Map(); // id -> status reported by the adapter
   const operations = new Map(); // id -> { action, promise } while an action runs
   const errors = new Map(); // id -> { action, message } of the last failed action
-  const closing = new Set(); // apps asked to close that are still open
+  const closing = new Map(); // apps asked to close that are still open -> why
   const logs = new Map(); // id -> { buffer, viewers, follower }
   const listeners = new Set();
   let polling = null;
@@ -48,7 +50,7 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
       state = DOING[operations.get(id).action];
       detail = undefined;
     } else if (closing.has(id) && state === 'running') {
-      detail = 'Waiting for the app to close. It may be asking you to save your work.';
+      detail = closing.get(id);
     } else if (error?.action === 'start' && state === 'stopped') {
       state = 'failed';
       detail = error.message;
@@ -142,8 +144,8 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
       try {
         const result = await work();
         if (result?.stillOpen) {
-          closing.add(item.id);
-          log(item.id, 'Asked to close, but still open');
+          closing.set(item.id, result.background ? IN_BACKGROUND : STILL_OPEN);
+          log(item.id, result.background ? 'Closed its window, but still running in the background' : 'Asked to close, but still open');
         } else {
           log(item.id, action === 'start' ? 'Started' : 'Stopped');
         }
@@ -229,7 +231,7 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
       await Promise.all(items.map(async (item) => {
         try {
           const result = await action(item);
-          if (result?.stillOpen) throw new UserError('Still open. It may be asking you to save your work.');
+          if (result?.stillOpen) throw new UserError(result.background ? IN_BACKGROUND : STILL_OPEN);
           done.push(item.name);
         } catch (error) {
           failed.push({ id: item.id, name: item.name, error: error.message });

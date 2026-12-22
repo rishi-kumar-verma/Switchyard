@@ -4,11 +4,12 @@ import { createAppAdapter } from '../server/adapters/app.js';
 
 const code = { id: 'vscode', name: 'VS Code', exe: '%LOCALAPPDATA%\\Code\\Code.exe' };
 
-function setup({ open = [], installed = true, closes = true, launches = true } = {}) {
+function setup({ open = [], installed = true, closes = true, launches = true, window = true } = {}) {
   const programs = new Set(open);
   let looks = 0;
   const calls = [];
   const launched = [];
+  const asked = [];
   const run = async (file, args) => {
     calls.push([file, ...args].join(' '));
     if (file === 'taskkill.exe' && (closes || args.includes('/F'))) programs.delete(args[1]);
@@ -16,10 +17,10 @@ function setup({ open = [], installed = true, closes = true, launches = true } =
   };
   const names = async () => { looks++; return new Set([...programs].map((p) => p.toLowerCase().replace(/\.exe$/, ''))); };
   const adapter = createAppAdapter({
-    run, programs: names, pollMs: 1, timeoutMs: 30, env: { LOCALAPPDATA: 'C:\\L' }, exists: () => installed,
+    run, programs: names, hasWindow: async (name) => { asked.push(name); return window; }, pollMs: 1, timeoutMs: 30, env: { LOCALAPPDATA: 'C:\\L' }, exists: () => installed,
     launch: async (exe) => { launched.push(exe); if (launches) programs.add('Code.exe'); },
   });
-  return { adapter, calls, launched, looks: () => looks };
+  return { adapter, calls, launched, asked, looks: () => looks };
 }
 const state = async (adapter) => (await adapter.status([code])).get('vscode').state;
 
@@ -57,9 +58,20 @@ test('stop asks the app to close and never forces it', async () => {
 });
 
 test('stop says when the app is still open', async () => {
-  const { adapter } = setup({ open: ['Code.exe'], closes: false });
-  assert.deepEqual(await adapter.stop(code), { stillOpen: true });
+  const { adapter, asked } = setup({ open: ['Code.exe'], closes: false });
+  assert.deepEqual(await adapter.stop(code), { stillOpen: true, background: false });
+  assert.deepEqual(asked, ['Code']);
   assert.equal(await state(adapter), 'running');
+});
+
+test('stop says when the app only closed its window', async () => {
+  const { adapter } = setup({ open: ['Code.exe'], closes: false, window: false });
+  assert.deepEqual(await adapter.stop(code), { stillOpen: true, background: true });
+});
+
+test('stop does not claim an app is in the background when Windows did not say', async () => {
+  const { adapter } = setup({ open: ['Code.exe'], closes: false, window: null });
+  assert.deepEqual(await adapter.stop(code), { stillOpen: true, background: false });
 });
 
 test('force stop ends the app', async () => {

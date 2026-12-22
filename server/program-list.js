@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 //   p 12,34     name, path, start time and session of these processes
 //   t           the programs using the most memory
 //   v <path>    the version written in a program file
+//   w <name>    yes or no: does this program have a visible window?
 const SCRIPT = `
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
@@ -32,6 +33,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $answer = ConvertTo-Json -Compress -InputObject @($list)
   } elseif ($line.StartsWith('v ')) {
     $answer = [string][Diagnostics.FileVersionInfo]::GetVersionInfo($line.Substring(2)).ProductVersion
+  } elseif ($line.StartsWith('w ')) {
+    $answer = 'no'
+    foreach ($p in [Diagnostics.Process]::GetProcessesByName($line.Substring(2))) { if ($p.MainWindowHandle -ne 0) { $answer = 'yes' } }
   } else {
     $answer = ([Diagnostics.Process]::GetProcesses() | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) -join '|'
   }
@@ -108,6 +112,8 @@ export function createProgramList({ script = SCRIPT, timeoutMs = 5000, startMs =
     details: (pids) => (pids.length ? ask(`p ${pids.filter(Number.isInteger).join(',')}`, (line) => new Map(JSON.parse(line).map((p) => [p.pid, p]))) : Promise.resolve(new Map())),
     heaviest: () => ask('t', JSON.parse),
     fileVersion: (path) => ask(`v ${path.replace(/[\r\n]/g, '')}`, (line) => line || null),
+    /** `name` is without ".exe". Answers null if Windows did not say. */
+    hasWindow: (name) => ask(`w ${name.replace(/[\r\n]/g, '')}`, (line) => ({ yes: true, no: false })[line] ?? null),
     pid: () => helper?.child.pid,
     close() {
       helper?.child.kill();

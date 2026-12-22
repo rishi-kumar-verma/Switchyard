@@ -50,3 +50,17 @@ test('gives the helper more time for its first answer, because starting is slow 
   t.after(() => list.close());
   assert.ok((await list.names())?.has('node'));
 });
+
+test('says that a program without a window has none', async (t) => {
+  const list = createProgramList();
+  t.after(() => list.close());
+  assert.equal(await list.hasWindow('switchyard-no-such-program'), false);
+  assert.ok((await list.names()).has('node')); // the helper still answers the next question
+});
+
+test('reads the answer about a window, and does not guess without one', async (t) => {
+  const list = createProgramList({ script: "while ($null -ne ($q = [Console]::In.ReadLine())) { if ($q -eq 'w my app') { 'yes' } else { 'what?' } }" });
+  t.after(() => list.close());
+  assert.equal(await list.hasWindow('my app'), true);
+  assert.equal(await list.hasWindow('other'), null);
+});

@@ -55,7 +55,7 @@ const manager = createManager({
   adapters: {
     service: createServiceAdapter({ run }), project,
     docker: createEngineAdapter({ run, engine: ENGINES.docker }), podman: createEngineAdapter({ run, engine: ENGINES.podman }),
-    app: createAppAdapter({ run, programs: programList.names }),
+    app: createAppAdapter({ run, programs: programList.names, hasWindow: programList.hasWindow }),
   },
 });
 

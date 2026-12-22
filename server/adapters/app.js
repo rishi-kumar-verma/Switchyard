@@ -17,14 +17,15 @@ function launchDetached(exe) {
 
 /**
  * Opens and closes desktop apps. An app counts as running while its program name does.
- * `programs` answers with the names from createProgramList.
+ * `programs` and `hasWindow` are the questions of createProgramList.
  */
 export function createAppAdapter({
-  run, programs, pollMs = 500, timeoutMs = 10000, env = process.env, exists = existsSync, launch = launchDetached,
+  run, programs, hasWindow = async () => null, pollMs = 500, timeoutMs = 10000, env = process.env, exists = existsSync, launch = launchDetached,
 }) {
   const exePath = (item) => expandPath(item.exe, env);
   const program = (item) => win32.basename(exePath(item));
-  const listedIn = (names, item) => names.has(program(item).toLowerCase().replace(/\.exe$/, ''));
+  const shortName = (item) => program(item).replace(/\.exe$/i, '');
+  const listedIn = (names, item) => names.has(shortName(item).toLowerCase());
 
   async function isOpen(item) {
     const names = await programs();
@@ -59,11 +60,15 @@ export function createAppAdapter({
       }
       if (!(await becomes(item, true))) throw new UserError(`${item.name} did not open.`, 504);
     },
-    /** Asks the app to close, like clicking its X, so it can still ask about unsaved work. */
+    /**
+     * Asks the app to close, like clicking its X, so it can still ask about unsaved work.
+     * Some apps then only close their window and stay in the background.
+     */
     async stop(item) {
       // taskkill reports failure for windowless helper processes, so check the result instead.
       await run('taskkill.exe', ['/IM', program(item)]);
-      return { stillOpen: !(await becomes(item, false)) };
+      if (await becomes(item, false)) return { stillOpen: false };
+      return { stillOpen: true, background: (await hasWindow(shortName(item))) === false };
     },
     async forceStop(item) {
       await run('taskkill.exe', ['/IM', program(item), '/F']);

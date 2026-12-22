@@ -64,7 +64,8 @@ Windows. You can also give the path of a program. **Hide** takes a tool off the 
 - Keep the panel open in one or two browser tabs at most. Each tab holds two live
   connections, and browsers allow six.
 - Stopping a project ends it and everything it launched, at once.
-- Apps are asked to close normally, so they can still ask about unsaved work.
+- Apps are asked to close normally, so they can still ask about unsaved work. Some
+  only close their window and stay in the background; the panel says so and offers **Force stop**.
 - Services that start with Windows still do so.
 - Your projects and ticks are saved in `data/config.json`, and project output in
   `data/logs/`.
