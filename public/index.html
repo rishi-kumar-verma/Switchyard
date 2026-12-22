@@ -165,15 +165,24 @@
     <div id="stats" class="stats"></div>
     <div class="columns">
       <section>
-        <div class="bar"><h3 class="grow">Installed tools</h3><button id="versions-again" class="small">Check again</button></div>
-        <table class="card"><thead><tr><th>Tool</th><th>Version</th><th class="optional">Place</th></tr></thead><tbody id="version-rows"></tbody></table>
+        <div class="bar"><h3 class="grow">Installed tools</h3><button id="update-all" class="small" hidden></button><button id="versions-again" class="small">Check again</button></div>
+        <table class="card"><thead><tr><th>Tool</th><th>Version</th><th class="optional">Place</th><th><span class="visually-hidden">Update</span></th></tr></thead><tbody id="version-rows"></tbody></table>
         <p id="versions-note" class="muted" role="status"></p>
       </section>
       <section>
         <div class="bar"><h3 class="grow">Programs using the most memory</h3></div>
-        <table class="card"><thead><tr><th>Program</th><th>Memory</th></tr></thead><tbody id="heavy-rows"></tbody></table>
+        <table class="card"><thead><tr><th>Program</th><th>Memory</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody id="heavy-rows"></tbody></table>
+        <p class="muted">Closing a program you do not need is what frees memory. Windows already gives back what is idle.</p>
       </section>
     </div>
+    <section class="path-card">
+      <div class="bar"><h3 class="grow">Folders on PATH</h3><button id="path-undo" class="small" hidden>Undo last change</button></div>
+      <p class="muted">Where terminals look for a program, from the first folder to the last.</p>
+      <form id="path-form" class="bar"><label class="grow">Add a folder to your PATH<input id="path-folder" placeholder="C:\Tools\bin" autocomplete="off" spellcheck="false"></label><button type="submit">Add folder</button></form>
+      <details><summary id="path-summary">Reading PATH</summary>
+        <table class="card"><thead><tr><th>Order</th><th>Folder</th><th>Note</th><th class="optional">List</th><th><span class="visually-hidden">Actions</span></th></tr></thead><tbody id="path-rows"></tbody></table>
+      </details>
+    </section>
   </section>
   </main>
 
@@ -219,6 +228,13 @@
         <button type="submit" class="primary">Save project</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="program-dialog" aria-labelledby="program-title">
+    <h2 id="program-title"></h2>
+    <p id="program-note" class="muted" role="status"></p>
+    <ul id="program-list" class="lines"></ul>
+    <div class="dialog-actions"><button type="button" id="program-end" class="danger" hidden></button><button type="button" id="program-cancel" autofocus>Done</button></div>
   </dialog>
 
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">

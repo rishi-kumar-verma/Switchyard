@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { countStates, countTabs, opensInBrowser, portsToShow, shortName, visibleIds } from '../public/filter.js';
+import { easyUpdates, updateText } from '../public/update-text.js';
 import { newProblems } from '../public/problems.js';
 import { CPU, MEMORY, addUsage, axisTop, formatBytes, formatPercent, latest, seriesOf } from '../public/usage.js';
 import { ago, duration, gitText } from '../public/format.js';
@@ -138,4 +139,15 @@ test('every id the page scripts use is on the page', () => {
   for (const file of readdirSync(folder).filter((f) => f.endsWith('.js'))) {
     for (const [, id] of readFileSync(new URL(file, folder), 'utf8').matchAll(/\$\('([^']+)'\)/g)) assert.ok(ids.has(id), `${file}: ${id}`);
   }
+});
+
+test('says what an update does, and keeps big steps out of updating all at once', () => {
+  const git = { name: 'Git', latest: '2.56', by: 'winget', ready: true, big: false };
+  const pnpm = { name: 'pnpm', latest: '11.0.0', by: 'npm', ready: true, big: true };
+  assert.deepEqual(easyUpdates([git, pnpm, { name: 'pip', ready: false, big: false }]), [git]);
+  const { title, text } = updateText([pnpm], [{ name: 'pnpm', version: '10.1.0' }]);
+  assert.equal(title, 'Update pnpm?');
+  assert.match(text, /10\.1\.0 to 11\.0\.0, with npm[^]*major version/);
+  assert.doesNotMatch(text, /licence/);
+  assert.match(updateText([git, { ...git, name: 'Podman' }], []).text, /Containers of Podman stop[^]*licence/);
 });

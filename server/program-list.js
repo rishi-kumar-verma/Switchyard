@@ -10,6 +10,7 @@ const SCRIPT = `
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+$systems = @{}
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $answer = ''
   if ($line -match '^p ([0-9,]+)$') {
@@ -30,6 +31,14 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       $use[$p.ProcessName].count++
     }
     $list = $use.Values | Sort-Object { -$_.bytes } | Select-Object -First 8
+    foreach ($use in $list) {
+      if (-not $systems.ContainsKey($use.name)) {
+        $p = @([Diagnostics.Process]::GetProcessesByName($use.name))[0]; $path = $null
+        try { $path = $p.MainModule.FileName } catch {}
+        $systems[$use.name] = ($p -and $p.SessionId -eq 0) -or ($path -and $path.StartsWith($env:SystemRoot + '\\', 'OrdinalIgnoreCase'))
+      }
+      $use.system = $systems[$use.name]
+    }
     $answer = ConvertTo-Json -Compress -InputObject @($list)
   } elseif ($line.StartsWith('v ')) {
     $answer = [string][Diagnostics.FileVersionInfo]::GetVersionInfo($line.Substring(2)).ProductVersion

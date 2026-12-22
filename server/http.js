@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { UserError } from './errors.js';
+import { wait } from './processes.js';
 import { suggestCommands } from './project-scripts.js';
 import { checkRequest, hostAllowed } from './security.js';
 
@@ -42,7 +43,7 @@ function openStream(res) {
 }
 
 /** The web server: the page, the JSON API and the live streams. */
-export function createPanelServer({ manager, config, token, publicDir, onShutdown, pollMs = 2000, usageMs = 3000, detector, permissions, ports, system, projects }) {
+export function createPanelServer({ manager, config, token, publicDir, onShutdown, pollMs = 2000, usageMs = 3000, detector, permissions, ports, system, projects, updates, path, programs }) {
   // Only the files that are in the folder now can be asked for, by their exact name.
   const files = Object.fromEntries(readdirSync(publicDir).filter((name) => TYPES[name.split('.').at(-1)]).map((name) => [name === 'index.html' ? '/' : `/${name}`, [name, TYPES[name.split('.').at(-1)]]]));
   let watchers = 0;
@@ -108,6 +109,12 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
     restart: (id) => manager.restart(id),
     'force-stop': (id) => manager.forceStop(id),
   };
+
+  /** The installed tools. Just after starting, the apps are still being looked for. */
+  async function tools(again) {
+    for (const until = Date.now() + 20000; detector.looking() && Date.now() < until;) await wait(200);
+    return system.versions(detector.programs(), again);
+  }
 
   /** [method, path pattern, handler(res, captured part, request)] */
   const routes = [
@@ -180,8 +187,40 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
     }],
 
     ['GET', /^\/api\/system$/, async (res) => sendJson(res, 200, await system.now())],
-    ['GET', /^\/api\/versions$/, async (res) => sendJson(res, 200, { versions: await system.versions(detector.programs()) })],
-    ['POST', /^\/api\/versions$/, async (res) => sendJson(res, 200, { versions: await system.versions(detector.programs(), true) })],
+    ['GET', /^\/api\/versions$/, async (res) => sendJson(res, 200, { versions: await path.choices(await tools()) })],
+    ['POST', /^\/api\/versions$/, async (res) => {
+      await path.refresh();
+      sendJson(res, 200, { versions: await path.choices(await tools(true)) });
+    }],
+
+    ['GET', /^\/api\/updates$/, async (res) => sendJson(res, 200, await updates.check(await tools()))],
+    ['POST', /^\/api\/updates$/, async (res) => sendJson(res, 200, await updates.check(await tools(), true))],
+    ['GET', /^\/api\/updates\/jobs$/, async (res) => sendJson(res, 200, { jobs: updates.jobs() })],
+    ['POST', /^\/api\/updates\/start$/, async (res, _id, req) => {
+      updates.start((await readBody(req))?.names); // takes minutes, so the page asks how it goes
+      sendJson(res, 202, { jobs: updates.jobs() });
+    }],
+
+    ['GET', /^\/api\/path$/, async (res) => sendJson(res, 200, await path.list())],
+    ['POST', /^\/api\/path\/(use|add|remove|undo)$/, async (res, action, req) => {
+      const { name, file, folder } = await readBody(req) ?? {};
+      if (action === 'use') await path.use((await tools()).find((t) => t.name === name), file);
+      else await path[action](folder);
+      sendJson(res, 200, { ok: true });
+    }],
+
+    ['POST', /^\/api\/programs\/(look|close|end)$/, async (res, action, req) => {
+      const body = await readBody(req) ?? {};
+      sendJson(res, 200, await programs[action](action === 'end' ? body : body.name) ?? { ok: true });
+    }],
+    ['POST', /^\/api\/wsl\/stop$/, async (res) => {
+      // Podman and Docker run inside WSL. Stopping them first lets their containers finish properly.
+      await manager.poll();
+      for (const { id } of manager.list().filter((i) => ['docker', 'podman'].includes(i.kind) && i.state === 'running')) await manager.stop(id);
+      await programs.stopWsl();
+      await manager.poll();
+      sendJson(res, 200, { ok: true });
+    }],
 
     ['GET', /^\/api\/found-projects$/, async (res) => sendJson(res, 200, { ...await projects.found(), editors: projects.editors() })],
     ['PUT', /^\/api\/projects-folder$/, async (res, _id, req) => {

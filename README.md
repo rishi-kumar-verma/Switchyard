@@ -49,6 +49,13 @@ Databases, containers and apps keep running.
   ends a program of yours that blocks one. Windows' own programs and services are kept.
 - **System:** processor, memory and disk use, and the versions of your tools. **Copy as
   text** is handy for bug reports.
+  - **Update** installs a newer version with winget, npm or pip. It is only offered for the
+    copy you really use. Database servers are left out, because a new major version may not
+    read your old data. Opening the page asks winget, npm and pip what is new.
+  - **Use this one** puts another copy of a tool first on PATH. **Folders on PATH** adds and
+    removes folders on your own list. The last change can be undone.
+  - **Manage** shows what each process of a program runs and what started it. Close the
+    program, or end a single process, to free memory.
 - **The bell** lists tools that crashed or stopped unexpectedly while the page was open,
   and can show a Windows notification for each.
 

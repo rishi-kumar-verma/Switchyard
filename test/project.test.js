@@ -64,6 +64,7 @@ describe('projects', { concurrency: 4 }, () => {
     const { adapter, project, state } = setup(t);
     const p = project('echo done');
     await adapter.start(p);
+    await until(async () => (await state(p)).state !== 'running'); // on a busy PC even this takes a while
     assert.equal((await state(p)).state, 'stopped');
   });
 

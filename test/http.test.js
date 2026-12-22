@@ -280,3 +280,29 @@ test('the new changing requests also need the token and the right site', async (
   assert.equal((await request('POST', '/api/ports/3000/stop', { body: { pid: 1 } })).status, 200);
   assert.deepEqual(calls, ['stop']);
 });
+
+test('passes the actions of the System page on, and stops engines before WSL', async (t) => {
+  const did = [];
+  const note = (what) => async (...args) => { did.push([what, ...args]); };
+  const tool = { name: 'Java', version: '11.0.1', path: 'C:\\a\\java.exe', others: [] };
+  const { request, calls, state } = await setup(t, { extra: {
+    detector: { programs: () => [], looking: () => false, problems: () => [] }, system: { versions: async () => [tool] },
+    path: { choices: async (tools) => tools, refresh: note('refresh'), use: note('use'), add: note('add'), remove: note('remove'), undo: note('undo'), list: async () => ({ entries: [], undo: null }) },
+    updates: { check: async (tools, again) => ({ updates: tools.map((v) => v.name), again }), jobs: () => ['job'], start: (names) => { did.push(['start', names]); } },
+    programs: { look: async (name) => ({ name }), close: note('close'), end: note('end'), stopWsl: note('stopWsl') },
+  } });
+  const post = async (path, body = {}) => (await request('POST', path, { body })).status;
+  assert.deepEqual((await request('GET', '/api/versions')).json, { versions: [tool] });
+  assert.deepEqual((await request('GET', '/api/updates')).json, { updates: ['Java'] });
+  assert.equal(await post('/api/updates/start', { names: ['Java'] }), 202);
+  assert.equal(await post('/api/path/use', { name: 'Java', file: 'C:\\b\\java.exe' }), 200);
+  assert.equal(await post('/api/path/add', { folder: 'C:\\x' }), 200);
+  assert.equal(await post('/api/path/list'), 404);
+  assert.equal(await post('/api/programs/close', { name: 'Code' }), 200);
+  assert.equal(await post('/api/programs/stopWsl'), 404);
+  state.set('podman', 'running');
+  assert.equal(await post('/api/wsl/stop'), 200);
+  assert.ok(calls.includes('stop podman'));
+  assert.deepEqual(did, [['start', ['Java']], ['use', tool, 'C:\\b\\java.exe'], ['add', 'C:\\x'], ['close', 'Code'], ['stopWsl']]);
+  assert.equal((await request('POST', '/api/wsl/stop', { headers: { 'x-panel-token': null } })).status, 401);
+});

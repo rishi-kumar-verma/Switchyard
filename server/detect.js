@@ -114,7 +114,7 @@ export function toolsFromFiles({ env = process.env, links = [] } = {}) {
   const linked = new Map(links.map(({ exe }) => [win32.basename(exe).toLowerCase(), exe]));
   const locate = ({ program, places }) => places.flatMap((place) => findFiles(place, env))[0]
     ?? onPath(program, env)[0] ?? [linked.get(program.toLowerCase())].find((exe) => exe && existsSync(exe));
-  const tool = ({ places: _, program: __, ...entry }, exe) => ({ ...entry, exe, include: false });
+  const tool = ({ places: _, program: __, winget: ___, ...entry }, exe) => ({ ...entry, exe, include: false });
   return [
     ...catalog.engines.map((e) => [e, locate(e)]).filter(([, exe]) => exe).map(([e, exe]) => tool(e, exe)),
     ...catalog.apps.map((e) => [e, locate(e)]).filter(([, exe]) => exe).map(([e, exe]) => tool({ ...e, kind: 'app', group: 'Apps' }, exe)),
@@ -155,7 +155,7 @@ export function createDetector({ run, env = process.env }) {
     problems: () => problems,
     looking: () => looking > 0,
     /** Programs whose version is written in their file. Asking docker.exe would open Docker's settings, see engine.js. */
-    programs: () => tools.filter((t) => t.id === 'docker').map(({ name, exe }) => ({ name, exe: findFiles('%ProgramFiles%\\Docker\\Docker\\Docker Desktop.exe', env)[0] ?? exe })),
+    programs: () => tools.filter((t) => t.id === 'docker' || t.kind === 'app').map(({ id, name, exe }) => ({ name, exe: (id === 'docker' && findFiles('%ProgramFiles%\\Docker\\Docker\\Docker Desktop.exe', env)[0]) || exe })),
     /** What the user may add: services and Start menu programs. Also covers what the catalog does not know. */
     available: () => ({
       services: services.map(({ name, title }) => ({ service: name, name: title })).sort((a, b) => a.name.localeCompare(b.name)),

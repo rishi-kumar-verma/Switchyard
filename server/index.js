@@ -11,12 +11,15 @@ import { createConfig } from './config.js';
 import { createDetector } from './detect.js';
 import { createPanelServer } from './http.js';
 import { createManager } from './manager.js';
+import { createPath } from './path.js';
 import { createPermissions } from './permissions.js';
 import { createPorts } from './ports.js';
 import { createProgramList } from './program-list.js';
+import { createPrograms } from './programs.js';
 import { createProjects } from './projects.js';
 import { run } from './run.js';
 import { createSystemInfo } from './system.js';
+import { createUpdates } from './updates.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const port = Number(process.env.SWITCHYARD_PORT ?? 4600);
@@ -74,9 +77,12 @@ async function shutDown() {
   process.exit(0);
 }
 
+const system = createSystemInfo({ run, programs: programList });
 const server = createPanelServer({
   manager, config, token: randomBytes(32).toString('base64url'), publicDir: join(root, 'public'), onShutdown: shutDown, detector, permissions,
-  ports: createPorts({ run, details: programList.details }), system: createSystemInfo({ run, programs: programList }),
+  ports: createPorts({ run, details: programList.details }), system,
+  updates: createUpdates({ run, logFile: join(dataDir, 'logs', 'update.log') }), programs: createPrograms({ run, helper: programList }),
+  path: createPath({ run, undoFile: join(dataDir, 'path-undo.json'), onChange: (path) => { process.env.PATH = path; }, versionAt: system.versionAt }),
   projects: createProjects({ run, config, editors: () => detector.items().filter((i) => i.editor) }),
 });
 

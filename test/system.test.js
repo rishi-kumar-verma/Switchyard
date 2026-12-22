@@ -70,3 +70,10 @@ test('knows which services still need permission, and notices when it was given'
   await admin.check();
   assert.deepEqual(admin.missing(), []);
 });
+
+test('tidies versions that are written in program files', async () => {
+  const written = ['3, 67, 0, 0', '9.5"', '1.151.0', null];
+  const info = createSystemInfo({ run: async () => ({ code: 1 }), programs: { fileVersion: async (i) => written[i] }, env: { PATH: '' } });
+  const versions = await info.versions(written.map((_, i) => ({ name: `app ${i}`, exe: i })));
+  assert.deepEqual(versions.filter((v) => v.version).map((v) => v.version), ['3.67.0.0', '9.5', '1.151.0']);
+});
