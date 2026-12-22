@@ -40,7 +40,13 @@ test('close ends the helper', async () => {
 });
 
 test('answers null when the helper does not reply in time', async (t) => {
-  const list = createProgramList({ script: 'Start-Sleep 30', timeoutMs: 100 });
+  const list = createProgramList({ script: 'Start-Sleep 30', startMs: 100 });
   t.after(() => list.close());
   assert.equal(await list.names(), null);
+});
+
+test('gives the helper more time for its first answer, because starting is slow on a busy PC', async (t) => {
+  const list = createProgramList({ script: "Start-Sleep -Milliseconds 700; while ($null -ne [Console]::In.ReadLine()) { 'node' }", timeoutMs: 300, startMs: 25000 });
+  t.after(() => list.close());
+  assert.ok((await list.names())?.has('node'));
 });

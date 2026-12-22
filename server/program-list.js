@@ -43,7 +43,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
  * takes about 20 ms, against more than a second for tasklist.exe. It ends by itself when
  * the panel does, because its input closes.
  */
-export function createProgramList({ script = SCRIPT, timeoutMs = 5000 } = {}) {
+export function createProgramList({ script = SCRIPT, timeoutMs = 5000, startMs = 25000 } = {}) {
   let helper = null;
   let queue = Promise.resolve();
 
@@ -51,7 +51,7 @@ export function createProgramList({ script = SCRIPT, timeoutMs = 5000 } = {}) {
     const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
       stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     });
-    const opened = { child, text: '', answer: null };
+    const opened = { child, text: '', answer: null, answered: false };
     const end = () => {
       if (helper === opened) helper = null;
       opened.answer?.(null);
@@ -66,6 +66,7 @@ export function createProgramList({ script = SCRIPT, timeoutMs = 5000 } = {}) {
       if (newline < 0) return;
       const line = opened.text.slice(0, newline).trim();
       opened.text = opened.text.slice(newline + 1);
+      opened.answered = true;
       opened.answer?.(line);
     });
     return opened;
@@ -82,7 +83,7 @@ export function createProgramList({ script = SCRIPT, timeoutMs = 5000 } = {}) {
         // A new helper is needed: this one's late answer would be taken for the next one.
         if (helper === asked) helper = null;
         resolve(null);
-      }, timeoutMs);
+      }, asked.answered ? timeoutMs : startMs); // PowerShell can take long to start on a busy PC
       asked.child.stdin.write(`${question}\n`);
     });
     clearTimeout(timer);
