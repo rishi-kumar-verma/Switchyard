@@ -16,7 +16,7 @@ const ITEMS = [
 ];
 
 /** Stand-ins for the adapters that change state in memory and record the order of events. */
-function setup({ running = [], fail = {}, items = ITEMS, containers = [], delayMs = 0, follow } = {}) {
+function setup({ running = [], fail = {}, items = ITEMS, containers = [], delayMs = 0, follow, ticked = [] } = {}) {
   const state = new Map(items.map((i) => [i.id, running.includes(i.id) ? 'running' : 'stopped']));
   const events = [];
   const pause = () => new Promise((r) => setTimeout(r, delayMs));
@@ -33,14 +33,16 @@ function setup({ running = [], fail = {}, items = ITEMS, containers = [], delayM
       state.set(i.id, 'stopped'); events.push(`stopped ${i.id}`);
     },
   };
-  const config = { error: null, items: () => items };
+  const config = { error: null, items: () => items, ticked: (id) => ticked.includes(id), tickedGroups: () => ticked };
+  const dockerAdapter = { ...adapter, containers: () => containers, follow };
   const manager = createManager({
     config,
-    adapters: { service: adapter, docker: { ...adapter, containers: () => containers, follow }, project: { ...adapter, history: () => ['earlier output'], shutdown: async () => events.push('shutdown') }, app: { ...adapter, forceStop: async (i) => { state.set(i.id, 'stopped'); events.push(`force ${i.id}`); } } },
+    gatherMs: 30,
+    adapters: { service: adapter, docker: dockerAdapter, project: { ...adapter, history: () => ['earlier output'], shutdown: async () => events.push('shutdown') }, app: { ...adapter, forceStop: async (i) => { state.set(i.id, 'stopped'); events.push(`force ${i.id}`); } } },
     tailIntervalMs: 20,
   });
   const view = (id) => manager.list().find((i) => i.id === id);
-  return { manager, events, state, view, adapter };
+  return { manager, events, state, view, adapter, dockerAdapter };
 }
 const only = (events, word) => events.filter((e) => e.startsWith(`${word} `)).map((e) => e.split(' ')[1]);
 
@@ -231,7 +233,7 @@ test('project logs begin with the output saved earlier', async () => {
 });
 
 test('lists containers and picks their logs up again after a restart', async () => {
-  const container = { item: { id: 'container:web', kind: 'container', name: 'web', group: 'Containers', containerId: 'abc' }, status: { state: 'running' } };
+  const container = { item: { id: 'container:web', kind: 'container', name: 'web', group: 'Docker', engine: 'docker', containerId: 'abc' }, status: { state: 'running' } };
   const follows = [];
   const { manager, view } = setup({ running: ['docker'], containers: [container], follow: (item, options) => { follows.push(options); return { stop: () => options.onEnd() }; } });
   await manager.poll();
@@ -254,4 +256,88 @@ test('shutdown stops projects and nothing else', async () => {
   const { manager, events } = setup({ running: ITEMS.map((i) => i.id) });
   await manager.shutdown();
   assert.deepEqual(events, ['shutdown']);
+});
+
+/** Two containers of one compose project that react to start and stop. */
+function withShop(options = {}) {
+  const make = (service, state, exitCode) => ({
+    item: { id: `container:docker:${service}`, kind: 'container', name: service, service, group: 'Docker', engine: 'docker', project: 'shop', dependsOn: service === 'web' ? [{ service: 'db', condition: 'service_started' }] : [] },
+    status: { state, exitCode },
+  });
+  const containers = [make('web', options.web ?? 'stopped'), make('db', options.db ?? 'stopped'), make('setup', 'stopped', 0)];
+  const context = setup({ running: options.engine === false ? [] : ['docker'], items: ITEMS.filter((i) => i.id === 'docker').map((i) => ({ ...i, include: false })), containers, ...options });
+  const adapter = context.adapter;
+  const { start, stop } = adapter;
+  const change = (fn, state) => async (item) => { await fn(item); const c = containers.find((x) => x.item.id === item.id); if (c) c.status = { state }; };
+  Object.assign(context.dockerAdapter, { start: change(start, 'running'), stop: change(stop, 'stopped') });
+  return { ...context, containers };
+}
+const SHOP = 'group:docker:shop';
+
+test('a compose project is one tool that starts its containers in order', async () => {
+  const { manager, events, view } = withShop();
+  await manager.poll();
+  assert.deepEqual([view(SHOP).kind, view(SHOP).state, view(SHOP).members.length], ['group', 'stopped', 3]);
+  await manager.start(SHOP);
+  assert.ok(events.indexOf('started container:docker:db') < events.indexOf('start container:docker:web'));
+  assert.deepEqual([view(SHOP).state, view(SHOP).detail], ['running', '3 of 3 running']);
+});
+
+test('restarting a group leaves finished setup containers alone', async () => {
+  const { manager, events } = withShop({ web: 'running', db: 'running' });
+  await manager.restart(SHOP);
+  assert.deepEqual(only(events, 'stopped').concat(only(events, 'started')).map((id) => id.split(':')[2]), ['web', 'db', 'db', 'web']);
+});
+
+test('a group shows why part of it did not start, until the next try', async () => {
+  const { manager, view } = withShop({ fail: { 'container:docker:db': 'port is taken' } });
+  await assert.rejects(manager.start(SHOP), /db: port is taken/);
+  assert.match(view(SHOP).detail, /db: port is taken[^]*web/);
+  assert.equal(view(SHOP).problem, true);
+});
+
+test('Start all and Stop all touch ticked groups only', async () => {
+  const unticked = withShop();
+  await unticked.manager.startAll();
+  assert.deepEqual(unticked.events, []);
+  const { manager, events } = withShop({ ticked: [SHOP] });
+  assert.deepEqual((await manager.startAll()).done, ['shop']);
+  assert.equal(only(events, 'started').length, 3);
+  assert.deepEqual((await manager.stopAll()).done, ['shop']);
+});
+
+test('Start all leaves a complete group alone, but not one with a stopped container', async () => {
+  const complete = withShop({ ticked: [SHOP], web: 'running', db: 'running' });
+  await complete.manager.startAll();
+  assert.deepEqual(complete.events, []);
+  const partial = withShop({ ticked: [SHOP], db: 'running' });
+  await partial.manager.startAll();
+  assert.ok(only(partial.events, 'started').includes('container:docker:web'));
+});
+
+test('Start all says so when a ticked group cannot start because its engine is off', async () => {
+  const { manager } = withShop({ ticked: [SHOP], engine: false, containers: [] });
+  assert.deepEqual((await manager.startAll()).failed, [{ id: SHOP, name: 'shop', error: 'Docker is not running, so its containers were not started.' }]);
+});
+
+test('a group log mixes its containers in time order and picks up restarted ones', async () => {
+  const feeds = {};
+  const { manager, containers } = withShop({ web: 'running', db: 'running', follow: (item, options) => { feeds[item.name] = options; return { stop: () => options.onEnd() }; } });
+  await manager.poll();
+  const seen = [];
+  const watch = await manager.watchLogs(SHOP, (lines) => seen.push(...lines.filter((l) => l.stream !== 'panel').map((l) => l.text)));
+  feeds.web.onLine('second', 'out', '2026-01-01T00:00:02Z');
+  feeds.db.onLine('first', 'out', '2026-01-01T00:00:01Z');
+  await until(() => seen.length === 2);
+  assert.deepEqual(seen, ['db | first', 'web | second']);
+  const old = feeds.db;
+  old.onEnd();
+  containers[1].status = { state: 'stopped' };
+  await manager.poll();
+  assert.equal(feeds.db, old);
+  containers[1].status = { state: 'running' };
+  await manager.poll();
+  assert.notEqual(feeds.db, old);
+  assert.ok(feeds.db.since);
+  watch.stop();
 });

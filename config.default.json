@@ -12,10 +12,12 @@
     { "id": "mariadb", "kind": "service", "name": "MariaDB", "group": "WAMP", "service": "wampmariadb64", "port": 3307, "include": false,
       "log": { "file": "C:\\wamp64\\logs\\mariadb.log" } },
     { "id": "docker", "kind": "docker", "name": "Docker Desktop", "group": "Docker", "include": false },
+    { "id": "podman", "kind": "podman", "name": "Podman", "group": "Podman", "include": false },
     { "id": "vscode", "kind": "app", "name": "VS Code", "group": "Apps", "exe": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", "include": false },
     { "id": "android-studio", "kind": "app", "name": "Android Studio", "group": "Apps", "exe": "C:\\Program Files\\Android\\Android Studio\\bin\\studio64.exe", "include": false },
     { "id": "postman", "kind": "app", "name": "Postman", "group": "Apps", "exe": "%LOCALAPPDATA%\\Postman\\Postman.exe", "include": false },
     { "id": "pgadmin", "kind": "app", "name": "pgAdmin 4", "group": "Apps", "exe": "C:\\Program Files\\pgAdmin 4\\runtime\\pgAdmin4.exe", "include": false },
-    { "id": "compass", "kind": "app", "name": "MongoDB Compass", "group": "Apps", "exe": "%LOCALAPPDATA%\\MongoDBCompass\\MongoDBCompass.exe", "include": false }
+    { "id": "compass", "kind": "app", "name": "MongoDB Compass", "group": "Apps", "exe": "%LOCALAPPDATA%\\MongoDBCompass\\MongoDBCompass.exe", "include": false },
+    { "id": "podman-desktop", "kind": "app", "name": "Podman Desktop", "group": "Apps", "exe": "C:\\Program Files\\Podman Desktop\\Podman Desktop.exe", "include": false }
   ]
 }

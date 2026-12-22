@@ -14,11 +14,11 @@ const setup = (t) => {
 };
 const find = (c, id) => c.items().find((i) => i.id === id);
 
-test('first run has the twelve built-in tools with only three ticked', (t) => {
+test('first run has the fourteen built-in tools with only three ticked', (t) => {
   const { open, userPath } = setup(t);
   const c = open();
   assert.equal(c.error, null);
-  assert.deepEqual(c.items().map((i) => i.id), ['postgres', 'pgagent', 'mongodb', 'apache', 'mysql', 'mariadb', 'docker', 'vscode', 'android-studio', 'postman', 'pgadmin', 'compass']);
+  assert.deepEqual(c.items().map((i) => i.id), ['postgres', 'pgagent', 'mongodb', 'apache', 'mysql', 'mariadb', 'docker', 'podman', 'vscode', 'android-studio', 'postman', 'pgadmin', 'compass', 'podman-desktop']);
   assert.deepEqual(c.items().filter((i) => i.include).map((i) => i.id), ['postgres', 'pgagent', 'mongodb']);
   assert.equal(existsSync(userPath), false);
 });
@@ -92,11 +92,21 @@ test('a broken settings file is reported and never overwritten', (t) => {
   assert.match(c.error, /config\.json/);
   assert.throws(() => c.setInclude('docker', false), /config\.json/);
   assert.equal(readFileSync(userPath, 'utf8'), '{ broken');
-  assert.equal(c.items().length, 12);
+  assert.equal(c.items().length, 14);
 });
 
 test('saving leaves no temporary files behind', (t) => {
   const { open, dir } = setup(t);
   open().setInclude('docker', true);
   assert.deepEqual(readdirSync(join(dir, 'data')), ['config.json']);
+});
+
+test('remembers ticked container groups, which are not in the list of tools', (t) => {
+  const { open } = setup(t);
+  assert.throws(() => open().setInclude('group:podman:shop', true), /not found/i);
+  open().setInclude('group:podman:shop', true, true);
+  assert.equal(open().ticked('group:podman:shop'), true);
+  assert.deepEqual(open().tickedGroups(), ['group:podman:shop']);
+  open().setInclude('group:podman:shop', false, true);
+  assert.deepEqual(open().tickedGroups(), []);
 });

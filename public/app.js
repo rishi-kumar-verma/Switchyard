@@ -1,71 +1,29 @@
-const token = document.querySelector('meta[name="panel-token"]').content;
-const $ = (id) => document.getElementById(id);
+import { ApiError, api, itemPath, readStream } from './api.js';
+import { $, el, hideMessage, icon, showMessage } from './dom.js';
+import { TABS, countStates, countTabs, opensInBrowser, shortName, visibleIds } from './filter.js';
+import { watchLog } from './log-view.js';
 
-const GROUPS = ['Projects', 'Databases', 'WAMP', 'Docker', 'Containers', 'Apps'];
+const SECTIONS = ['Projects', 'Databases', 'WAMP', 'Podman', 'Docker', 'Apps'];
+const SECTION_TAB = { Projects: 'projects', Podman: 'containers', Docker: 'containers' };
 const WORDS = {
   running: 'Running', stopped: 'Stopped', starting: 'Starting', stopping: 'Stopping',
   failed: 'Failed', unavailable: 'Not available',
 };
-const MAX_LINES = 2000;
+const ICONS = { project: 'project', service: 'service', docker: 'engine', podman: 'engine', group: 'group', container: 'container', app: 'app' };
 
 let items = [];
 let selectedId = null;
 let shutDown = false;
+const filter = { tab: sessionStorage.getItem('tab') ?? 'all', text: '', state: null };
 
-/** Creates an element. Text is always set as text, never as HTML. */
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
+const byId = (id) => items.find((i) => i.id === id);
+const iconOf = (item) => icon(item.id === 'apache' ? 'server' : ICONS[item.kind]);
+const canStop = (item) => item.state === 'running';
+const busy = (item) => ['starting', 'stopping', 'unavailable'].includes(item.state);
+const isEngine = (item) => item.kind === 'docker' || item.kind === 'podman';
 
-// ---- Talking to the panel
+// ---- Dialogs
 
-class ApiError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function request(method, path, { body, signal } = {}) {
-  const response = await fetch(path, {
-    method, signal,
-    headers: { 'X-Panel-Token': token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body && JSON.stringify(body),
-  });
-  if (response.ok) return response;
-  // The panel was restarted, so this page holds an old token. Reloading gets the new one.
-  if (response.status === 401) location.reload();
-  const { error } = await response.json().catch(() => ({}));
-  throw new ApiError(response.status, error ?? 'The panel did not accept the request.');
-}
-
-const api = async (method, path, body) => (await request(method, path, { body })).json();
-const itemPath = (id, rest) => `/api/items/${encodeURIComponent(id)}/${rest}`;
-
-/** Reads a stream of one JSON message per line until it ends. */
-async function readStream(path, onMessage, signal) {
-  const response = await request('GET', path, { signal });
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let partial = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    const lines = (partial + value).split('\n');
-    partial = lines.pop();
-    for (const line of lines) if (line) onMessage(JSON.parse(line));
-  }
-}
-
-// ---- Messages and dialogs
-
-function showMessage(text, bad = false) {
-  $('message').hidden = false;
-  $('message').classList.toggle('bad', bad);
-  $('message-text').textContent = text;
-}
-const hideMessage = () => { $('message').hidden = true; };
 $('message-close').onclick = hideMessage;
 
 /** Asks a question. Each answer settles its own question at once, so none is left waiting. */
@@ -87,18 +45,32 @@ function confirmFirst({ title, text, action }) {
 }
 $('project-cancel').onclick = () => $('project-dialog').close();
 
+// ---- Light and dark
+
+const isDark = () => (document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+function labelTheme() {
+  const label = `Use ${isDark() ? 'light' : 'dark'} colours`;
+  $('theme').setAttribute('aria-label', label);
+  $('theme').title = label;
+}
+$('theme').onclick = () => {
+  const next = isDark() ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('theme', next);
+  labelTheme();
+};
+labelTheme();
+
 // ---- Actions
 
-const runningIn = (group) => items.filter((i) => i.group === group && i.state === 'running');
-
 async function control(item, action) {
-  if (item.kind === 'docker' && action !== 'start') {
+  if (isEngine(item) && action !== 'start') {
     const word = action === 'stop' ? 'Stop' : 'Restart';
-    const count = runningIn('Containers').length;
+    const count = items.filter((i) => i.kind === 'container' && i.engine === item.kind && i.state === 'running').length;
     if (count && !await confirmFirst({
-      title: `${word} Docker Desktop?`,
-      text: `This also stops ${count} running container${count === 1 ? '' : 's'}.`,
-      action: `${word} Docker`,
+      title: `${word} ${item.name}?`,
+      text: `This also stops ${count} running container${count === 1 ? '' : 's'}.${action === 'restart' ? ' They may not start again by themselves.' : ''}`,
+      action: `${word} ${item.name}`,
     })) return;
   }
   if (action === 'force-stop' && !await confirmFirst({
@@ -112,7 +84,7 @@ async function control(item, action) {
     await api('POST', itemPath(item.id, action));
   } catch (error) {
     // The reason appears with the tool, next to its log.
-    if (error instanceof ApiError) select(item.id);
+    if (error instanceof ApiError) open(item.id);
     if (!(error instanceof ApiError) || error.status === 409) showMessage(error.message, true);
   }
 }
@@ -135,10 +107,10 @@ $('start-all').onclick = (e) => controlAll(e.currentTarget, '/api/start-all', 'S
 $('stop-all').onclick = (e) => controlAll(e.currentTarget, '/api/stop-all', 'Stopped', 'Every ticked tool is already stopped.');
 
 $('shut-down').onclick = async () => {
-  const projects = runningIn('Projects').length;
+  const projects = items.filter((i) => i.kind === 'project' && i.state === 'running').length;
   if (!await confirmFirst({
     title: 'Shut down the panel?',
-    text: `${projects ? `This stops ${projects} running project${projects === 1 ? '' : 's'}. ` : ''}Databases, Docker and apps keep running.`,
+    text: `${projects ? `This stops ${projects} running project${projects === 1 ? '' : 's'}. ` : ''}Databases, containers and apps keep running.`,
     action: 'Shut down panel',
   })) return;
   shutDown = true;
@@ -147,6 +119,7 @@ $('shut-down').onclick = async () => {
     showMessage('The panel is shut down. Open it again with the Dev panel shortcut, then reload this page.');
     document.querySelector('main').inert = true;
     document.querySelector('.top-actions').inert = true;
+    $('overview').inert = true;
   } catch (error) {
     shutDown = false;
     showMessage(error.message, true);
@@ -162,63 +135,143 @@ async function setIncluded(item, box) {
   }
 }
 
+// ---- What is folded, remembered between visits
+
+const folded = new Set(JSON.parse(localStorage.getItem('folded') ?? '[]'));
+const unfolded = new Set(JSON.parse(localStorage.getItem('unfolded') ?? '[]')); // container groups start folded
+function toggleIn(set, key, name) {
+  if (!set.delete(key)) set.add(key);
+  localStorage.setItem(name, JSON.stringify([...set]));
+  renderList();
+}
+
+// ---- Filters
+
+const filtering = () => Boolean(filter.text.trim() || filter.state);
+const tabButtons = new Map(TABS.map(([tab, label]) => {
+  const count = el('span', { className: 'tab-count' });
+  const button = el('button', { className: 'tab', onclick: () => setFilter({ tab }) }, `${label} `, count);
+  $('tabs').append(button);
+  return [tab, { button, count }];
+}));
+const countButtons = [...document.querySelectorAll('[data-count]')];
+for (const button of countButtons) button.onclick = () => setFilter({ state: filter.state === button.dataset.count ? null : button.dataset.count });
+$('find').oninput = (event) => setFilter({ text: event.target.value });
+$('show-all').onclick = () => {
+  $('find').value = '';
+  setFilter({ tab: 'all', text: '', state: null });
+  $('find').focus();
+};
+
+function setFilter(change) {
+  Object.assign(filter, change);
+  sessionStorage.setItem('tab', filter.tab);
+  renderList();
+}
+
+function renderFilters() {
+  const tabs = countTabs(items);
+  for (const [tab, { button, count }] of tabButtons) {
+    count.textContent = tabs[tab];
+    button.setAttribute('aria-pressed', String(filter.tab === tab));
+  }
+  const states = countStates(items);
+  for (const button of countButtons) {
+    const state = button.dataset.count;
+    button.querySelector('b').textContent = states[state];
+    button.dataset.state = state === 'failed' && !states.failed ? 'stopped' : state;
+    button.setAttribute('aria-pressed', String(filter.state === state));
+  }
+}
+
 // ---- Tool list. Rows are updated in place so keyboard focus is never lost.
 
 const rows = new Map();
-const groups = new Map();
+const sections = new Map();
 
-function groupFor(name) {
-  if (groups.has(name)) return groups.get(name);
-  const head = el('div', { className: 'group-head' }, el('h3', { textContent: name }));
+function sectionFor(name) {
+  if (sections.has(name)) return sections.get(name);
+  const fold = el('button', { className: 'fold', onclick: () => toggleIn(folded, name, 'folded') }, icon('chevron'), el('span', { textContent: name }));
+  const head = el('div', { className: 'section-head' }, el('h3', {}, fold));
   const list = el('div');
-  const section = el('section', {}, head, list);
-  section.setAttribute('aria-label', name);
+  const root = el('section', {}, head, list);
+  root.setAttribute('aria-label', name);
   if (name === 'Projects') {
-    head.append(el('button', { textContent: 'Add project', onclick: () => openProjectForm() }));
-    section.append(el('p', { className: 'group-empty muted', textContent: 'No projects yet. Add one to start its dev server from here.' }));
+    head.append(el('button', { className: 'small', textContent: 'Add project', onclick: () => openProjectForm() }));
+    root.append(el('p', { className: 'section-empty muted', textContent: 'No projects yet. Add one to start its dev server from here.' }));
   }
-  groups.set(name, { section, list });
-  return groups.get(name);
+  $('groups').append(root);
+  sections.set(name, { root, list, fold, empty: root.querySelector('.section-empty') });
+  return sections.get(name);
 }
 
 function createRow(id) {
-  const now = () => items.find((i) => i.id === id);
+  const now = () => byId(id);
+  const item = now();
   const name = el('span', { className: 'tool-name' });
   const word = el('span', { className: 'state-word' });
   const extra = el('span');
-  const openButton = el('button', { className: 'tool-open', onclick: () => select(id) },
-    el('span', { className: 'lamp' }), name, el('span', { className: 'tool-state' }, word, extra));
-  const main = el('button', { onclick: () => control(now(), main.dataset.action) });
-  const restart = el('button', { className: 'icon', title: 'Restart', onclick: () => control(now(), 'restart') });
-  restart.innerHTML = '<svg aria-hidden="true"><use href="#i-restart"/></svg>';
-  const box = el('input', { type: 'checkbox', onchange: () => setIncluded(now(), box) });
-  const root = el('div', { className: 'tool' }, openButton, el('div', { className: 'tool-buttons' }, restart, main), box);
-  return { root, openButton, name, word, extra, main, restart, box };
+  const openButton = el('button', { className: 'tool-open', onclick: () => open(id) },
+    el('span', { className: 'tile' }, iconOf(item), el('span', { className: 'lamp' })), name, el('span', { className: 'tool-state' }, word, extra));
+  const main = el('button', { className: 'small', onclick: () => control(now(), main.dataset.action) });
+  const box = el('input', { type: 'checkbox', title: 'Include in Start all and Stop all', onchange: () => setIncluded(now(), box) });
+  const line = el('div', { className: 'tool' }, openButton, main, box);
+  const row = { root: line, line, openButton, name, word, extra, main, box };
+  if (item.kind === 'group') {
+    row.unfold = el('button', { className: 'icon quiet unfold', onclick: () => toggleIn(unfolded, id, 'unfolded') }, icon('chevron'));
+    row.children = el('div', { className: 'members' });
+    line.classList.add('has-members');
+    line.prepend(row.unfold);
+    row.root = el('div', {}, line, row.children);
+  }
+  return row;
 }
 
-const canStop = (item) => item.state === 'running';
-const busy = (item) => ['starting', 'stopping', 'unavailable'].includes(item.state);
+function stateText(item) {
+  if (item.kind === 'container') return item.state === 'running' ? (item.health && item.health !== 'healthy' ? `, ${item.health === 'starting' ? 'getting ready' : item.health}` : '') : '';
+  if (item.kind === 'group') return item.problem ? `: ${item.detail}` : `, ${item.running} of ${item.members.length}`;
+  if (item.detail) return `: ${item.detail}`;
+  return item.port && canStop(item) ? ` on port ${item.port}` : '';
+}
 
-function updateRow(row, item) {
-  const { root, openButton, name, word, extra, main, restart, box } = row;
-  root.dataset.state = item.state;
-  root.classList.toggle('selected', item.id === selectedId);
+/** Finished containers say so, instead of only "Stopped". */
+const wordOf = (item) => (item.kind === 'container' && item.state !== 'running' && item.state !== 'starting' && item.state !== 'stopping' && item.detail ? item.detail : WORDS[item.state]);
+
+function updateRow(row, item, nested) {
+  const { line, openButton, name, word, extra, main, box } = row;
+  line.dataset.state = item.state;
+  line.dataset.health = item.health ?? '';
+  line.classList.toggle('selected', item.id === selectedId);
   if (item.id === selectedId) openButton.setAttribute('aria-current', 'true');
   else openButton.removeAttribute('aria-current');
-  name.textContent = item.name;
-  word.textContent = WORDS[item.state];
-  extra.textContent = item.detail ? `: ${item.detail}` : item.port && canStop(item) ? ` on port ${item.port}` : '';
-  openButton.title = item.detail ?? '';
+  name.textContent = nested ? shortName(item) : item.name;
+  word.textContent = wordOf(item);
+  extra.textContent = stateText(item);
+  openButton.title = [item.name, item.detail].filter(Boolean).join('\n');
   main.dataset.action = canStop(item) ? 'stop' : 'start';
   main.textContent = canStop(item) ? 'Stop' : 'Start';
   main.setAttribute('aria-label', `${main.textContent} ${item.name}`);
   main.disabled = busy(item);
-  restart.hidden = !canStop(item);
-  restart.setAttribute('aria-label', `Restart ${item.name}`);
   box.hidden = item.include === undefined;
   box.checked = Boolean(item.include);
   box.setAttribute('aria-label', `Include ${item.name} in Start all and Stop all`);
-  box.title = 'Include in Start all and Stop all';
+}
+
+/** Puts the rows of these items into a list, in order, moving only what is out of place. */
+function fill(list, members, shown, nested = false) {
+  members.forEach((item, index) => {
+    if (!rows.has(item.id)) rows.set(item.id, createRow(item.id));
+    const row = rows.get(item.id);
+    if (list.children[index] !== row.root) list.insertBefore(row.root, list.children[index] ?? null);
+    row.root.hidden = !shown.has(item.id);
+    updateRow(row, item, nested);
+    if (item.kind !== 'group') return;
+    const isOpen = unfolded.has(item.id) || filtering();
+    row.unfold.setAttribute('aria-expanded', String(isOpen));
+    row.unfold.setAttribute('aria-label', `Containers of ${item.name}`);
+    row.children.hidden = !isOpen;
+    fill(row.children, item.members.map(byId).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name)), shown, true);
+  });
 }
 
 function renderList() {
@@ -228,40 +281,57 @@ function renderList() {
     row.root.remove();
     rows.delete(id);
   }
-  for (const name of GROUPS) {
-    const members = items.filter((i) => i.group === name);
-    const { section, list } = groupFor(name);
-    if (!section.isConnected) $('groups').append(section);
-    section.hidden = members.length === 0 && name !== 'Projects';
-    const empty = section.querySelector('.group-empty');
-    if (empty) empty.hidden = members.length > 0;
-    members.forEach((item, index) => {
-      if (!rows.has(item.id)) rows.set(item.id, createRow(item.id));
-      const row = rows.get(item.id);
-      if (list.children[index] !== row.root) list.insertBefore(row.root, list.children[index] ?? null);
-      updateRow(row, item);
-    });
+  const shown = visibleIds(items, filter);
+  const inGroups = new Set(items.filter((i) => i.kind === 'group').flatMap((i) => i.members));
+  let any = false;
+  for (const name of SECTIONS) {
+    const members = items.filter((i) => i.group === name && !inGroups.has(i.id));
+    const { root, list, fold, empty } = sectionFor(name);
+    const offerFirst = name === 'Projects' && !members.length && !filtering() && ['all', SECTION_TAB[name]].includes(filter.tab);
+    const isOpen = !folded.has(name) || filtering();
+    root.hidden = !offerFirst && !members.some((i) => shown.has(i.id));
+    any ||= !root.hidden;
+    fold.setAttribute('aria-expanded', String(isOpen));
+    list.hidden = !isOpen;
+    if (empty) empty.hidden = !offerFirst || !isOpen;
+    fill(list, members, shown);
   }
-  const running = items.filter((i) => i.state === 'running').length;
-  $('summary').textContent = `${running} of ${items.length} running`;
+  $('none').hidden = any;
+  renderFilters();
 }
 
 // ---- Selected tool
 
 let shownHead = '';
+const link = (port, text = `localhost:${port}`) => el('a', { href: `http://localhost:${port}`, target: '_blank', rel: 'noreferrer', textContent: text });
+
+function portFacts(item, fact) {
+  if (item.port) fact('Port', item.kind === 'project' && canStop(item) ? link(item.port) : String(item.port));
+  if (item.ports?.length) {
+    fact(item.ports.length > 1 ? 'Ports' : 'Port', ...item.ports.flatMap((p) => [canStop(item) && opensInBrowser(p) ? link(p.host) : String(p.host), ' ']));
+  }
+  if (item.kind === 'group') {
+    const links = item.members.map(byId).filter((m) => m && canStop(m))
+      .flatMap((m) => m.ports.filter(opensInBrowser).map((p) => link(p.host, `${shortName(m)} :${p.host}`)));
+    if (links.length) fact('Open', ...links.flatMap((a) => [a, ' ']));
+  }
+}
 
 function renderDetail() {
-  const item = items.find((i) => i.id === selectedId);
+  const item = byId(selectedId);
   if (!item) return;
-  const key = JSON.stringify(item);
+  const key = JSON.stringify([item, item.members?.map(byId)]);
   if (key === shownHead) return;
   shownHead = key;
 
   $('detail-name').textContent = item.name;
+  $('detail-icon').replaceChildren(iconOf(item));
+  const isProblem = Boolean(item.detail) && (item.problem || (item.state === 'failed' && item.kind !== 'group'));
   $('detail-state').dataset.state = item.state;
-  $('detail-state').replaceChildren(el('span', { className: 'lamp' }), el('span', { className: 'state-word', textContent: WORDS[item.state] }));
-
-  const isProblem = Boolean(item.detail) && ['failed', 'running'].includes(item.state) && item.kind !== 'container';
+  $('detail-state').dataset.health = item.health ?? '';
+  $('detail-state').replaceChildren(el('span', { className: 'lamp' }),
+    el('span', { className: 'state-word', textContent: WORDS[item.state] }),
+    el('span', { className: 'muted', textContent: item.kind === 'group' ? `${item.running} of ${item.members.length} containers` : !isProblem && item.detail ? item.detail : '' }));
   $('detail-problem').hidden = !isProblem;
   $('detail-problem').textContent = isProblem ? item.detail : '';
 
@@ -273,6 +343,7 @@ function renderDetail() {
     add('Edit', () => openProjectForm(item));
   }
   if (canStop(item)) {
+    if (item.kind === 'group' && !item.complete) add('Start the rest', () => control(item, 'start'), 'primary');
     add('Restart', () => control(item, 'restart'));
     add('Stop', () => control(item, 'stop'));
   } else {
@@ -285,15 +356,12 @@ function renderDetail() {
   if (focused >= 0) buttons[Math.min(focused, buttons.length - 1)].focus();
 
   const facts = [];
-  const fact = (label, value) => facts.push(el('div', {}, el('dt', { textContent: label }), el('dd', {}, value)));
-  if (item.port) {
-    const linked = item.kind === 'project' && item.state === 'running';
-    fact('Port', linked ? el('a', { href: `http://localhost:${item.port}`, target: '_blank', rel: 'noreferrer', textContent: `localhost:${item.port}` }) : String(item.port));
-  }
+  const fact = (label, ...value) => facts.push(el('div', {}, el('dt', { textContent: label }), el('dd', {}, ...value)));
+  portFacts(item, fact);
   if (item.command) fact('Command', el('span', { className: 'mono', textContent: item.command }));
   if (item.folder) fact('Folder', item.folder);
   if (item.image) fact('Image', el('span', { className: 'mono', textContent: item.image }));
-  if (item.detail && !isProblem) fact('Status', item.detail);
+  if (item.health) fact('Health', item.health === 'starting' ? 'getting ready' : item.health);
   $('detail-facts').replaceChildren(...facts);
 }
 
@@ -304,98 +372,18 @@ function select(id) {
   sessionStorage.setItem('selected', id);
   renderList();
   renderDetail();
-  watchLog(id);
+  watchLog(byId(id));
 }
 
-// ---- Log view
-
-const log = $('log');
-let logRequest = null;
-let paused = false;
-let held = [];
-let query = '';
-
-const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-const matches = (text) => !query || text.toLowerCase().includes(query);
-
-function lineNode(line) {
-  const node = el('div', { className: `log-line ${line.stream}` });
-  if (line.stream === 'panel') node.append(el('time', { textContent: new Date(line.t).toLocaleTimeString() }));
-  node.append(el('span', { textContent: line.text }));
-  node.hidden = !matches(line.text);
-  return node;
+/** Selects a tool on request. Narrow screens show the list and the tool one at a time. */
+function open(id) {
+  select(id);
+  document.body.classList.add('show-detail');
+  if ($('back').checkVisibility()) $('detail-name').focus();
 }
-
-function addLines(lines) {
-  const follow = nearEnd();
-  const fragment = document.createDocumentFragment();
-  for (const line of lines.slice(-MAX_LINES)) fragment.append(lineNode(line));
-  log.append(fragment);
-  while (log.childElementCount > MAX_LINES) log.firstElementChild.remove();
-  if (follow) log.scrollTop = log.scrollHeight;
-  updateLogStatus();
-}
-
-function updateLogStatus() {
-  const shown = query ? [...log.children].filter((n) => !n.hidden).length : log.childElementCount;
-  $('search-count').textContent = query ? `${shown} matching line${shown === 1 ? '' : 's'}` : '';
-  $('log-empty').hidden = shown > 0;
-  if (!shown) $('log-empty').textContent = query ? 'No lines match this search.' : emptyText();
-  $('jump').hidden = nearEnd();
-}
-
-function emptyText() {
-  const item = items.find((i) => i.id === selectedId);
-  if (item?.kind === 'project') return 'No output yet. Start the project to see its output here.';
-  if (item?.kind === 'app' || item?.id === 'docker' || item?.id === 'pgagent') return 'This tool has no log to show. Starts and stops appear here.';
-  return 'No log lines yet.';
-}
-
-function setPaused(on) {
-  paused = on;
-  $('pause').setAttribute('aria-pressed', String(on));
-  $('pause').textContent = on ? 'Resume' : 'Pause';
-  if (on || !held.length) return;
-  const lines = held;
-  held = [];
-  addLines(lines);
-  log.scrollTop = log.scrollHeight;
-}
-
-async function watchLog(id) {
-  logRequest?.abort();
-  const mine = new AbortController();
-  logRequest = mine;
-  held = [];
-  setPaused(false);
-  log.replaceChildren();
-  updateLogStatus();
-  try {
-    await readStream(itemPath(id, 'logs'), ({ lines }) => {
-      if (logRequest !== mine) return;
-      if (!paused) return addLines(lines);
-      held = [...held, ...lines].slice(-MAX_LINES);
-      $('pause').textContent = `Resume (${held.length} new)`;
-    }, mine.signal);
-  } catch (error) {
-    if (error instanceof ApiError) showMessage(error.message, true);
-  }
-}
-
-$('pause').onclick = () => setPaused(!paused);
-$('clear').onclick = () => {
-  log.replaceChildren();
-  held = [];
-  if (paused) $('pause').textContent = 'Resume';
-  updateLogStatus();
-};
-$('jump').onclick = () => { log.scrollTop = log.scrollHeight; };
-log.onscroll = () => { $('jump').hidden = nearEnd(); };
-$('search').oninput = (event) => {
-  query = event.target.value.trim().toLowerCase();
-  for (const node of log.children) node.hidden = !matches(node.lastElementChild.textContent);
-  log.scrollTop = log.scrollHeight;
-  updateLogStatus();
+$('back').onclick = () => {
+  document.body.classList.remove('show-detail');
+  rows.get(selectedId)?.openButton.focus();
 };
 
 // ---- Projects
@@ -434,7 +422,7 @@ form.onsubmit = async (event) => {
     const created = editing ? null : await api('POST', '/api/projects', body);
     if (editing) await api('PUT', `/api/projects/${encodeURIComponent(editing.id)}`, body);
     $('project-dialog').close();
-    if (created) select(created.id);
+    if (created) open(created.id);
     else if (editing.state === 'running') showMessage('Saved. Restart the project to use the new settings.');
   } catch (error) {
     $('project-error').hidden = false;
@@ -460,9 +448,9 @@ async function removeProject(item) {
 function applyState(state) {
   items = state.items;
   if (state.configError) showMessage(state.configError, true);
-  if (!items.some((i) => i.id === selectedId)) {
+  if (!byId(selectedId)) {
     const remembered = sessionStorage.getItem('selected');
-    select((items.find((i) => i.id === remembered) ?? items.find((i) => i.state === 'running') ?? items[0]).id);
+    select((byId(remembered) ?? items.find((i) => i.state === 'running') ?? items[0]).id);
   }
   renderList();
   renderDetail();
@@ -477,7 +465,9 @@ async function connect() {
         lost = false;
         applyState(state);
       });
-    } catch { /* handled below: the panel is not answering */ }
+    } catch (error) {
+      if (!lost) console.warn('Live updates ended:', error); // the message is shown below
+    }
     if (shutDown) return;
     if (!lost) showMessage('The panel is not running, so this page is out of date. Open it with the Dev panel shortcut. This page reconnects by itself.', true);
     lost = true;

@@ -24,7 +24,7 @@ async function setup(t) {
     history: () => [], forget: (id) => calls.push(`forget ${id}`), shutdown: async () => {},
   };
   const config = createConfig({ defaultsPath, userPath: join(dir, 'data', 'config.json') });
-  const manager = createManager({ config, adapters: { service: adapter, docker: adapter, project: adapter, app: adapter } });
+  const manager = createManager({ config, adapters: { service: adapter, docker: adapter, podman: adapter, project: adapter, app: adapter } });
   let shutdowns = 0;
   const server = createPanelServer({ manager, config, token, publicDir, pollMs: 25, onShutdown: () => { shutdowns++; } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -189,7 +189,7 @@ test('streams state: everything first, then each change, and polls only while wa
   assert.equal(polls, 0);
   const events = stream('/api/events');
   await until(() => events.messages.length >= 1);
-  assert.equal(events.messages[0].items.length, 12);
+  assert.equal(events.messages[0].items.length, 14);
   state.set('mysql', 'running');
   await until(() => events.messages.at(-1).items.find((i) => i.id === 'mysql').state === 'running');
   events.close();

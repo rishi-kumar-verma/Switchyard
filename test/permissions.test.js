@@ -48,3 +48,12 @@ describe('service permissions', { concurrency: 3 }, () => {
     assert.equal(expected.length, 6);
   });
 });
+
+test('setup and undo explain an error in plain words, before asking for admin rights', async () => {
+  await Promise.all(['setup', 'undo'].map(async (name) => {
+    const script = fileURLToPath(new URL(`../scripts/${name}-permissions.ps1`, import.meta.url));
+    const { code, stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Sid', 'WD']);
+    assert.equal(code, 1, name);
+    assert.match(stdout, /Stopped early: Not a user account id: WD/);
+  }));
+});

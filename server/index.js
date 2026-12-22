@@ -4,7 +4,7 @@ import { get } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAppAdapter } from './adapters/app.js';
-import { createDockerAdapter } from './adapters/docker.js';
+import { createEngineAdapter, ENGINES } from './adapters/engine.js';
 import { createProjectAdapter } from './adapters/project.js';
 import { createServiceAdapter } from './adapters/service.js';
 import { createConfig } from './config.js';
@@ -47,7 +47,9 @@ const programList = createProgramList();
 const manager = createManager({
   config,
   adapters: {
-    service: createServiceAdapter({ run }), docker: createDockerAdapter({ run }), project, app: createAppAdapter({ run, programs: programList.names }),
+    service: createServiceAdapter({ run }), project,
+    docker: createEngineAdapter({ run, engine: ENGINES.docker }), podman: createEngineAdapter({ run, engine: ENGINES.podman }),
+    app: createAppAdapter({ run, programs: programList.names }),
   },
 });
 

@@ -9,7 +9,7 @@ const MAX_BODY = 16 * 1024;
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  ...Object.fromEntries(['app.js', 'dom.js', 'api.js', 'theme.js', 'filter.js', 'log-level.js', 'log-view.js'].map((name) => [`/${name}`, [name, 'text/javascript; charset=utf-8']])),
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
 const HEADERS = {
@@ -109,7 +109,7 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
       sendJson(res, 200, { ok: true });
     }],
     ['PUT', /^\/api\/items\/([^/]+)\/include$/, async (res, id, req) => {
-      config.setInclude(id, (await readBody(req))?.include === true);
+      config.setInclude(id, (await readBody(req))?.include === true, id.startsWith('group:') && manager.has(id));
       manager.notify();
       sendJson(res, 200, { ok: true });
     }],

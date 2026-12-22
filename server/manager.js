@@ -1,13 +1,16 @@
 import { UserError } from './errors.js';
+import { buildGroups, startGroup, stopGroup } from './groups.js';
 import { LogBuffer } from './logs/buffer.js';
 import { Tail, newestMatching } from './logs/tail.js';
 
-const START_ORDER = ['service', 'docker', 'project', 'app'];
+const ENGINES = ['docker', 'podman'];
+const START_ORDER = ['service', ...ENGINES, 'group', 'project', 'app'];
 const DOING = { start: 'starting', stop: 'stopping' };
 const RECENT_LINES = 500;
+const GROUP_TAIL = 40; // lines of history per container in a group's log
 
 /** Holds the state of every tool, runs actions in a safe order, and hands out logs. */
-export function createManager({ config, adapters, tailIntervalMs = 500 }) {
+export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs = 600 }) {
   const polled = new Map(); // id -> status reported by the adapter
   const operations = new Map(); // id -> { action, promise } while an action runs
   const errors = new Map(); // id -> { action, message } of the last failed action
@@ -20,9 +23,10 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
 
   // ---- Tools and their state
 
-  const containers = () => adapters.docker?.containers?.() ?? [];
-  const allItems = () => [...config.items(), ...containers().map((c) => c.item)];
-  const adapterFor = (item) => adapters[item.kind === 'container' ? 'docker' : item.kind];
+  const containers = () => ENGINES.flatMap((kind) => adapters[kind]?.containers?.() ?? []);
+  const groups = () => buildGroups(containers()).map(({ item, status }) => ({ item: { ...item, include: config.ticked(item.id) }, status }));
+  const allItems = () => [...config.items(), ...groups().map((g) => g.item), ...containers().map((c) => c.item)];
+  const adapterFor = (item) => (item.kind === 'group' ? groupControl : adapters[item.kind === 'container' ? item.engine : item.kind]);
   const stateOf = (id) => polled.get(id)?.state;
 
   function find(id) {
@@ -32,9 +36,10 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
   }
 
   function view(item) {
-    const { id, kind, name, group, port = null, include, folder, command, image } = item;
+    const { id, kind, name, group, port = null, include, folder, command, image, engine, members, ports, project } = item;
     const status = polled.get(id) ?? { state: 'stopped' };
     let { state, detail } = status;
+    const { health, running, complete } = status;
     const error = errors.get(id);
     if (operations.has(id)) {
       state = DOING[operations.get(id).action];
@@ -44,11 +49,14 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
     } else if (error?.action === 'start' && state === 'stopped') {
       state = 'failed';
       detail = error.message;
-    } else if (error?.action === 'stop' && state === 'running') {
+    } else if (error && (kind === 'group' || (error.action === 'stop' && state === 'running'))) {
       detail = error.message;
     }
     const canForceStop = kind === 'app' && closing.has(id) && state === 'running';
-    return { id, kind, name, group, port, include, folder, command, image, state, detail, canForceStop };
+    return {
+      id, kind, name, group, port, include, folder, command, image, engine, members, ports, project,
+      state, detail, health, running, complete, canForceStop, problem: Boolean(error) || closing.has(id) || undefined,
+    };
   }
 
   const list = () => allItems().map(view);
@@ -66,6 +74,7 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
     if (!before || before === after || operations.has(item.id)) return;
     if (after === 'running') log(item.id, 'Started outside the panel');
     if (after === 'failed') log(item.id, polled.get(item.id).detail ?? 'Failed');
+    if (item.kind === 'group') return; // its containers each say what happened
     if (after === 'stopped' && before === 'running') {
       if (item.kind === 'project') log(item.id, 'Finished');
       else log(item.id, closing.has(item.id) ? 'Closed' : 'Stopped outside the panel');
@@ -86,15 +95,16 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
     const before = new Map([...polled].map(([id, status]) => [id, status.state]));
     polled.clear();
     for (const answer of answers) for (const [id, status] of answer) polled.set(id, status);
-    for (const { item, status } of containers()) polled.set(item.id, status);
+    for (const { item, status } of [...groups(), ...containers()]) polled.set(item.id, status);
 
     for (const item of allItems()) {
       const state = stateOf(item.id);
       noteOutsideChange(item, before.get(item.id), state);
       if (state !== 'running') closing.delete(item.id);
-      if (state === 'running' && errors.get(item.id)?.action === 'start') errors.delete(item.id);
+      const started = polled.get(item.id)?.complete ?? state === 'running'; // a group may have started only in part
+      if (started && errors.get(item.id)?.action === 'start') errors.delete(item.id);
       if (state === 'stopped' && errors.get(item.id)?.action === 'stop') errors.delete(item.id);
-      resumeContainerLog(item);
+      resumeLogs(item);
     }
     notify();
   }
@@ -151,6 +161,29 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
 
   const dependents = (id) => config.items().filter((i) => i.requires?.includes(id));
 
+  // ---- Groups of containers
+
+  const membersOf = (item) => containers().filter((c) => item.members.includes(c.item.id));
+  const groupContext = { current: containers, refresh: () => poll(), start: (item) => startItem(item), stop: (item) => stopItem(item) };
+  const groupControl = {
+    async start(item, only = () => true) {
+      await poll();
+      await startGroup(membersOf(item).filter((c) => c.status.state !== 'running' && only(c)), groupContext);
+    },
+    async stop(item) {
+      await poll();
+      await stopGroup(membersOf(item).filter((c) => ['running', 'starting'].includes(c.status.state)), groupContext);
+    },
+  };
+
+  /** Restarts what was running. Setup containers that already did their work stay as they are. */
+  async function restartGroup(item) {
+    await poll();
+    const before = new Set(membersOf(item).filter((c) => c.status.state === 'running').map((c) => c.item.id));
+    await stopItem(item);
+    await perform(item, 'start', () => groupControl.start(item, (c) => before.has(c.item.id)));
+  }
+
   function startItem(item) {
     return perform(item, 'start', async () => {
       if (item.requires?.length) {
@@ -173,6 +206,7 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
 
   async function restart(id) {
     const item = find(id);
+    if (item.kind === 'group') return restartGroup(item);
     await poll();
     const bringBack = dependents(id).filter((other) => stateOf(other.id) === 'running');
     const result = await stopItem(item);
@@ -185,8 +219,9 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
     await poll();
     const done = [];
     const failed = [];
+    const reached = (id) => (goal === 'running' && polled.get(id)?.complete !== undefined ? polled.get(id).complete : stateOf(id) === goal);
     for (const kind of kinds) {
-      const items = config.items().filter((i) => i.kind === kind && i.include && stateOf(i.id) !== goal);
+      const items = allItems().filter((i) => i.kind === kind && i.include && !reached(i.id));
       await Promise.all(items.map(async (item) => {
         try {
           const result = await action(item);
@@ -196,6 +231,13 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
           failed.push({ id: item.id, name: item.name, error: error.message });
         }
       }));
+    }
+    if (goal === 'running') {
+      for (const id of config.tickedGroups()) {
+        const [, engine, ...name] = id.split(':');
+        const tool = config.items().find((i) => i.kind === engine);
+        if (tool && stateOf(tool.id) !== 'running') failed.push({ id, name: name.join(':'), error: `${tool.name} is not running, so its containers were not started.` });
+      }
     }
     return { done, failed };
   }
@@ -224,7 +266,7 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
 
   function followContainer(item, entry, since) {
     const follower = { ended: null, stop: () => handle.stop() };
-    const handle = adapters.docker.follow(item, {
+    const handle = adapters[item.engine].follow(item, {
       since,
       onLine: (text, stream) => entry.buffer.push(text, stream),
       onEnd: () => { follower.ended = new Date().toISOString(); },
@@ -232,17 +274,64 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
     entry.follower = follower;
   }
 
-  /** `docker logs` ends when its container stops. Picks up again once it is running. */
-  function resumeContainerLog(item) {
+  /**
+   * One log for all containers of a group, each line marked with its container.
+   * Lines from the past arrive per container, so the first moments are sorted by time.
+   */
+  function followGroup(id, entry) {
+    const feeds = new Map(); // container id -> { handle, ended }
+    let waiting = [];
+    const flush = () => {
+      waiting.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+      const lines = waiting;
+      waiting = null;
+      for (const line of lines) entry.buffer.push(line.text, line.stream);
+    };
+    const timer = setTimeout(flush, gatherMs);
+    const follower = {
+      /** Follows containers that are new to the group or running again. */
+      refresh() {
+        const group = allItems().find((i) => i.id === id);
+        for (const { item, status } of group ? membersOf(group) : []) {
+          const known = feeds.get(item.id);
+          if (known && !(known.ended && status.state === 'running')) continue;
+          const feed = { ended: null };
+          feeds.set(item.id, feed);
+          const label = item.service ?? item.name;
+          feed.handle = adapters[item.engine].follow(item, {
+            since: known?.ended, times: true, tail: GROUP_TAIL,
+            onLine: (text, stream, time) => {
+              if (waiting) waiting.push({ time, stream, text: `${label} | ${text}` });
+              else entry.buffer.push(`${label} | ${text}`, stream);
+            },
+            onEnd: () => { feed.ended = new Date().toISOString(); },
+          });
+        }
+      },
+      stop() {
+        clearTimeout(timer);
+        for (const { handle } of feeds.values()) handle.stop();
+      },
+    };
+    entry.follower = follower;
+    follower.refresh();
+  }
+
+  /** A container's log ends when it stops. Picks up again once it is running. */
+  function resumeLogs(item) {
     const entry = logs.get(item.id);
-    if (item.kind !== 'container' || !entry?.viewers || !entry.follower?.ended) return;
-    if (stateOf(item.id) === 'running') followContainer(item, entry, entry.follower.ended);
+    if (!entry?.viewers) return;
+    if (item.kind === 'group') entry.follower?.refresh();
+    if (item.kind === 'container' && entry.follower?.ended && stateOf(item.id) === 'running') followContainer(item, entry, entry.follower.ended);
   }
 
   async function beginFollowing(item, entry) {
     if (item.kind === 'container') {
       entry.buffer.clear();
       followContainer(item, entry);
+    } else if (item.kind === 'group') {
+      entry.buffer.clear();
+      followGroup(item.id, entry);
     } else if (item.log) {
       entry.follower ??= followFile(item, entry.buffer);
       await entry.follower.start();
@@ -273,6 +362,7 @@ export function createManager({ config, adapters, tailIntervalMs = 500 }) {
     log,
     watchLogs,
     stateOf,
+    has: (id) => allItems().some((i) => i.id === id),
     start: async (id) => { await startItem(find(id)); },
     stop: async (id) => { await stopItem(find(id)); },
     restart,

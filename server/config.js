@@ -79,8 +79,12 @@ export function createConfig({ defaultsPath, userPath }) {
   return {
     get error() { return error; },
     items,
-    setInclude(id, include) {
-      if (!items().some((item) => item.id === id)) throw new UserError('Tool not found.', 404);
+    /** Whether the user ticked something found while running, such as a container group. */
+    ticked: (id) => user.include[id] === true,
+    tickedGroups: () => Object.keys(user.include).filter((id) => id.startsWith('group:') && user.include[id]),
+    /** `known` is for groups of containers, which are found while running and not listed here. */
+    setInclude(id, include, known = false) {
+      if (!known && !items().some((item) => item.id === id)) throw new UserError('Tool not found.', 404);
       save({ ...user, include: { ...user.include, [id]: Boolean(include) } });
     },
     addProject(input) {
