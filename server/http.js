@@ -1,17 +1,12 @@
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { UserError } from './errors.js';
 import { suggestCommands } from './project-scripts.js';
 import { checkRequest, hostAllowed } from './security.js';
 
 const MAX_BODY = 16 * 1024;
-const FILES = {
-  '/': ['index.html', 'text/html; charset=utf-8'],
-  '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  ...Object.fromEntries(['app.js', 'dom.js', 'api.js', 'theme.js', 'filter.js', 'log-level.js', 'log-view.js', 'chart.js', 'usage.js', 'overview.js'].map((name) => [`/${name}`, [name, 'text/javascript; charset=utf-8']])),
-  '/icon.svg': ['icon.svg', 'image/svg+xml'],
-};
+const TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
 const HEADERS = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -47,13 +42,18 @@ function openStream(res) {
 }
 
 /** The web server: the page, the JSON API and the live streams. */
-export function createPanelServer({ manager, config, token, publicDir, onShutdown, pollMs = 2000, usageMs = 3000 }) {
+export function createPanelServer({ manager, config, token, publicDir, onShutdown, pollMs = 2000, usageMs = 3000, detector, permissions, ports, system, projects }) {
+  // Only the files that are in the folder now can be asked for, by their exact name.
+  const files = Object.fromEntries(readdirSync(publicDir).filter((name) => TYPES[name.split('.').at(-1)]).map((name) => [name === 'index.html' ? '/' : `/${name}`, [name, TYPES[name.split('.').at(-1)]]]));
   let watchers = 0;
   let timer = null;
   let usageTimer = null;
   const usageSenders = new Set();
 
-  const snapshot = () => ({ items: manager.list(), configError: config.error });
+  const snapshot = () => ({
+    items: manager.list(), configError: config.error, looking: detector?.looking() ?? false,
+    problems: detector?.problems() ?? [], notAllowed: permissions?.missing() ?? [],
+  });
 
   async function pollLoop() {
     await manager.poll().catch(() => {});
@@ -148,6 +148,57 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
       manager.forget(id);
       sendJson(res, 200, { ok: true });
     }],
+    ['GET', /^\/api\/items\/([^/]+)\/details$/, async (res, id) => sendJson(res, 200, await manager.details(id))],
+
+    ['GET', /^\/api\/tools$/, async (res) => sendJson(res, 200, { ...detector.available(), hidden: config.hidden() })],
+    ['POST', /^\/api\/tools$/, async (res, _id, req) => {
+      const { id } = config.addTool(await readBody(req));
+      await manager.poll();
+      await permissions.check();
+      sendJson(res, 201, { id });
+    }],
+    ['POST', /^\/api\/tools\/find$/, async (res) => {
+      await (await detector.refresh()).rest;
+      await manager.poll();
+      sendJson(res, 200, { count: detector.items().length });
+    }],
+    ['POST', /^\/api\/tools\/([^/]+)\/(hide|show)$/, async (res, id, _req, action) => {
+      config[action](id);
+      await manager.poll();
+      sendJson(res, 200, { ok: true });
+    }],
+    ['POST', /^\/api\/permissions$/, async (res) => {
+      await permissions.setUp();
+      sendJson(res, 200, { ok: true });
+    }],
+
+    ['GET', /^\/api\/ports$/, async (res) => sendJson(res, 200, { ports: await ports.list(manager.list()) })],
+    ['POST', /^\/api\/ports\/(\d+)\/stop$/, async (res, port, req) => {
+      const { pid, started } = await readBody(req) ?? {};
+      await ports.stop({ port: Number(port), pid, started }, manager.list());
+      sendJson(res, 200, { ok: true });
+    }],
+
+    ['GET', /^\/api\/system$/, async (res) => sendJson(res, 200, await system.now())],
+    ['GET', /^\/api\/versions$/, async (res) => sendJson(res, 200, { versions: await system.versions(detector.programs()) })],
+    ['POST', /^\/api\/versions$/, async (res) => sendJson(res, 200, { versions: await system.versions(detector.programs(), true) })],
+
+    ['GET', /^\/api\/found-projects$/, async (res) => sendJson(res, 200, { ...await projects.found(), editors: projects.editors() })],
+    ['PUT', /^\/api\/projects-folder$/, async (res, _id, req) => {
+      projects.setFolder((await readBody(req))?.folder);
+      sendJson(res, 200, { ok: true });
+    }],
+    ['GET', /^\/api\/projects\/([^/]+)\/git$/, async (res, id) => {
+      const item = config.items().find((i) => i.id === id && i.kind === 'project');
+      if (!item) throw new UserError('Project not found.', 404);
+      sendJson(res, 200, { git: await projects.git(item.folder), editors: projects.editors() });
+    }],
+    ['POST', /^\/api\/open-folder$/, async (res, _id, req) => {
+      const { folder, target } = await readBody(req) ?? {};
+      await projects.open(folder, target);
+      sendJson(res, 200, { ok: true });
+    }],
+
     ['POST', /^\/api\/shutdown$/, async (res) => {
       res.once('finish', onShutdown);
       sendJson(res, 200, { ok: true });
@@ -155,7 +206,7 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
   ];
 
   function sendFile(res, path) {
-    const [name, type] = FILES[path];
+    const [name, type] = files[path];
     let content = readFileSync(join(publicDir, name));
     if (path === '/') content = content.toString('utf8').replace('__PANEL_TOKEN__', token);
     res.writeHead(200, { ...HEADERS, 'Content-Type': type });
@@ -168,7 +219,7 @@ export function createPanelServer({ manager, config, token, publicDir, onShutdow
 
     const path = req.url.split('?')[0];
     if (req.method === 'GET' && path === '/api/ping') return sendJson(res, 200, { app: 'devpanel' });
-    if (req.method === 'GET' && Object.hasOwn(FILES, path)) return sendFile(res, path);
+    if (req.method === 'GET' && Object.hasOwn(files, path)) return sendFile(res, path);
 
     const refusal = checkRequest({ method: req.method, headers: req.headers, token, port });
     if (refusal) throw new UserError(refusal.error, refusal.status);

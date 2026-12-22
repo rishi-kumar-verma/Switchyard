@@ -1,10 +1,20 @@
 # Shared by setup-permissions.ps1 and undo-permissions.ps1.
 # A service's permissions are one line of text (SDDL): a list of entries in brackets.
 
-$PanelServices = @(
-  'postgresql-x64-15', 'pgagent-pg15', 'MongoDB',
-  'wampapache64', 'wampmysqld64', 'wampmariadb64'
-)
+# The services the panel controls on this PC, as it finds them itself.
+function Get-PanelServices {
+  $node = Get-Command node.exe -ErrorAction SilentlyContinue
+  if (-not $node) { throw 'Node.js was not found. Install Node.js 22 or newer, then try again.' }
+  $names = @(& $node.Source (Join-Path $PSScriptRoot 'list-services.js'))
+  if ($LASTEXITCODE -ne 0) { throw 'The panel could not list its services.' }
+  Confirm-ServiceNames $names
+}
+
+# Only plain names go into a command that runs as administrator.
+function Confirm-ServiceNames([string[]]$Names) {
+  foreach ($name in $Names) { if ($name -notmatch '^[\w.$ -]{1,256}$') { throw "Not a service name: $name" } }
+  $Names
+}
 
 # RP = may start, WP = may stop. Nothing else is granted.
 function Get-ControlEntry([string]$Sid) {
@@ -50,8 +60,8 @@ function Test-Administrator {
 }
 
 # Runs a script again as administrator, for the account that asked. Shows one Windows prompt.
-function Start-Elevated([string]$Script, [string]$Sid) {
-  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$Script`" -Sid $Sid"
+function Start-Elevated([string]$Script, [string]$Sid, [string[]]$Services) {
+  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$Script`" -Sid $Sid -Services `"$($Services -join '|')`""
   try {
     Start-Process powershell.exe -Verb RunAs -ArgumentList $arguments -Wait
   } catch {

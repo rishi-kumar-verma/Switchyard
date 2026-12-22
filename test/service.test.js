@@ -39,6 +39,11 @@ for (const [text, state] of [[RUNNING, 'running'], [STOPPED, 'stopped'], [STARTI
   });
 }
 
+test('reads the state on a Windows in another language', async () => {
+  const german = RUNNING.replace('TYPE ', 'TYP ').replace('STATE ', 'STATUS ').replace('WIN32_EXIT_CODE', 'WIN32_BEENDIGUNGSCODE');
+  assert.equal((await setup([german]).adapter.status([db])).get('db').state, 'running');
+});
+
 test('start waits until the service is running', async () => {
   const { adapter, calls } = setup([STARTING, STARTING, RUNNING]);
   await adapter.start(db);

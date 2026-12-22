@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { createPanelServer } from '../server/http.js';
@@ -10,10 +10,10 @@ import { createManager } from '../server/manager.js';
 import { tempDir, until } from './helpers.js';
 
 const token = 'test-token-0123456789';
-const defaultsPath = fileURLToPath(new URL('../config.default.json', import.meta.url));
+const TOOLS = JSON.parse(readFileSync(new URL('./fixtures/tools.json', import.meta.url), 'utf8')).items;
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 
-async function setup(t) {
+async function setup(t, { tools = TOOLS, extra = {} } = {}) {
   const dir = tempDir(t);
   const state = new Map();
   const calls = [];
@@ -23,10 +23,10 @@ async function setup(t) {
     stop: async (i) => { calls.push(`stop ${i.id}`); state.set(i.id, 'stopped'); },
     history: () => [], forget: (id) => calls.push(`forget ${id}`), shutdown: async () => {},
   };
-  const config = createConfig({ defaultsPath, userPath: join(dir, 'data', 'config.json') });
+  const config = createConfig({ tools: () => tools, userPath: join(dir, 'data', 'config.json') });
   const manager = createManager({ config, adapters: { service: adapter, docker: adapter, podman: adapter, project: adapter, app: adapter } });
   let shutdowns = 0;
-  const server = createPanelServer({ manager, config, token, publicDir, pollMs: 25, usageMs: 25, onShutdown: () => { shutdowns++; } });
+  const server = createPanelServer({ manager, config, token, publicDir, pollMs: 25, usageMs: 25, onShutdown: () => { shutdowns++; }, ...(typeof extra === 'function' ? extra(config) : extra) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
   t.after(() => { server.closeAllConnections(); return new Promise((r) => server.close(r)); });
@@ -246,4 +246,37 @@ test('shut down answers first, then closes the panel', async (t) => {
 test('ping identifies the panel without giving anything away', async (t) => {
   const { request } = await setup(t);
   assert.deepEqual((await request('GET', '/api/ping', { headers: { 'x-panel-token': null } })).json, { app: 'devpanel' });
+});
+
+const detector = {
+  looking: () => false, problems: () => [], items: () => [], programs: () => [], refresh: async () => ({ rest: Promise.resolve() }),
+  available: () => ({ services: [{ service: 'MyQueue', name: 'My queue' }], apps: [] }),
+};
+const permissions = { missing: () => ['MySQL'], check: async () => {}, setUp: async () => {} };
+
+test('works on a PC where nothing was found, and a tool can be added, hidden and shown', async (t) => {
+  const { request } = await setup(t, { tools: [], extra: { detector, permissions } });
+  const state = await request('GET', '/api/state');
+  assert.deepEqual([state.status, state.json.items, state.json.looking, state.json.notAllowed], [200, [], false, ['MySQL']]);
+  assert.equal((await request('GET', '/api/tools')).json.services[0].service, 'MyQueue');
+  const added = await request('POST', '/api/tools', { body: { kind: 'service', name: 'My queue', service: 'MyQueue' } });
+  assert.equal(added.status, 201);
+  assert.equal((await request('GET', '/api/state')).json.items[0].added, true);
+  assert.equal((await request('POST', `/api/tools/${added.json.id}/hide`)).status, 200);
+  assert.deepEqual((await request('GET', '/api/state')).json.items, []);
+  assert.equal((await request('POST', '/api/tools/nope/hide')).status, 404);
+});
+
+test('the new changing requests also need the token and the right site', async (t) => {
+  const calls = [];
+  const note = (name) => async () => { calls.push(name); };
+  const { request } = await setup(t, { extra: { detector, permissions: { ...permissions, setUp: note('setUp') }, ports: { list: async () => [], stop: note('stop') }, projects: { open: note('open'), setFolder: note('folder') } } });
+  const all = [['POST', '/api/ports/3000/stop'], ['POST', '/api/open-folder'], ['PUT', '/api/projects-folder'], ['POST', '/api/permissions'], ['POST', '/api/tools']];
+  for (const [method, path] of all) {
+    assert.equal((await request(method, path, { headers: { 'x-panel-token': null } })).status, 401, path);
+    assert.equal((await request(method, path, { headers: { origin: 'http://localhost:3000' } })).status, 403, path);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await request('POST', '/api/ports/3000/stop', { body: { pid: 1 } })).status, 200);
+  assert.deepEqual(calls, ['stop']);
 });

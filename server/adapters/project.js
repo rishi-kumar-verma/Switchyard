@@ -25,6 +25,10 @@ export function createProjectAdapter({ run, dataDir, settleMs = 1500, onLog = ()
   }
 
   function log(id, text, stream) {
+    // Dev servers print their address, and may pick another port than usual.
+    const port = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d+)/.exec(text.replace(/\u001b\[[\d;]*m/g, ''))?.[1];
+    const entry = running.get(id);
+    if (port && entry && !entry.openPort) entry.openPort = Number(port);
     if (!files.has(id)) files.set(id, new RotatingFile(logPath(id)));
     files.get(id).write(`${text}\n`);
     onLog(id, text, stream);
@@ -109,7 +113,8 @@ export function createProjectAdapter({ run, dataDir, settleMs = 1500, onLog = ()
   return {
     async status(items) {
       return new Map(items.map((item) => {
-        if (current(item.id)) return [item.id, { state: 'running' }];
+        const entry = current(item.id);
+        if (entry) return [item.id, { state: 'running', openPort: entry.openPort }];
         const detail = failures.get(item.id);
         return [item.id, detail ? { state: 'failed', detail } : { state: 'stopped' }];
       }));

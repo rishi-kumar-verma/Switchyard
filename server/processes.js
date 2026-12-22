@@ -1,5 +1,18 @@
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Works through a list a few at a time, so the computer stays usable. Keeps the order of the results. */
+export async function inTurns(list, atOnce, work) {
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(atOnce, list.length) }, async () => {
+    while (next < list.length) {
+      const index = next++;
+      results[index] = await work(list[index]);
+    }
+  }));
+  return results;
+}
+
 /** Replaces %NAME% with the environment value. Windows names ignore case. */
 export function expandPath(path, env = process.env) {
   return path.replace(/%([^%]+)%/g, (whole, name) => {

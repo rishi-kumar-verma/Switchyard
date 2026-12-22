@@ -1,3 +1,4 @@
+import { addressOf } from './details.js';
 import { UserError } from './errors.js';
 import { createUsage } from './usage.js';
 import { buildGroups, startGroup, stopGroup } from './groups.js';
@@ -24,7 +25,8 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
 
   // ---- Tools and their state
 
-  const containers = () => ENGINES.flatMap((kind) => adapters[kind]?.containers?.() ?? []);
+  // An engine that was hidden from the page takes its containers with it.
+  const containers = () => ENGINES.filter((kind) => config.items().some((i) => i.kind === kind)).flatMap((kind) => adapters[kind]?.containers?.() ?? []);
   const groups = () => buildGroups(containers()).map(({ item, status }) => ({ item: { ...item, include: config.ticked(item.id) }, status }));
   const allItems = () => [...config.items(), ...groups().map((g) => g.item), ...containers().map((c) => c.item)];
   const adapterFor = (item) => (item.kind === 'group' ? groupControl : adapters[item.kind === 'container' ? item.engine : item.kind]);
@@ -37,10 +39,10 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
   }
 
   function view(item) {
-    const { id, kind, name, group, port = null, include, folder, command, image, engine, members, ports, project } = item;
+    const { id, kind, name, group, port = null, include, folder, command, image, engine, members, ports, project, added, editor } = item;
     const status = polled.get(id) ?? { state: 'stopped' };
     let { state, detail } = status;
-    const { health, running, complete } = status;
+    const { health, running, complete, openPort } = status;
     const error = errors.get(id);
     if (operations.has(id)) {
       state = DOING[operations.get(id).action];
@@ -56,15 +58,16 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
     const canForceStop = kind === 'app' && closing.has(id) && state === 'running';
     return {
       id, kind, name, group, port, include, folder, command, image, engine, members, ports, project,
+      added, editor, openPort,
       state, detail, health, running, complete, canForceStop, problem: Boolean(error) || closing.has(id) || undefined,
     };
   }
 
   const list = () => allItems().map(view);
 
-  function notify() {
+  function notify(always = false) {
     const now = JSON.stringify(list());
-    if (now === lastSent) return;
+    if (now === lastSent && !always) return;
     lastSent = now;
     for (const fn of listeners) fn();
   }
@@ -368,6 +371,14 @@ export function createManager({ config, adapters, tailIntervalMs = 500, gatherMs
     log,
     watchLogs,
     stateOf,
+    /** More about one tool than the list needs. */
+    async details(id) {
+      const item = find(id);
+      if (item.kind === 'container') return adapters[item.engine].details(item);
+      if (item.kind === 'service') return { addresses: item.port ? [addressOf(item.usualPort ?? item.port, item.port)] : [], service: item.service, logFile: item.log?.file ?? item.log?.folder ?? null };
+      if (item.kind === 'app') return { addresses: [], program: item.exe };
+      return { addresses: [] };
+    },
     has: (id) => allItems().some((i) => i.id === id),
     start: async (id) => { await startItem(find(id)); },
     stop: async (id) => { await stopItem(find(id)); },

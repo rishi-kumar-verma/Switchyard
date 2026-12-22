@@ -1,11 +1,21 @@
+import { createAddTool } from './add-tool.js';
+import { createAlerts } from './alerts.js';
 import { ApiError, api, itemPath, readStream } from './api.js';
-import { $, el, hideMessage, icon, showMessage } from './dom.js';
+import { drawContainerDetails } from './container-details.js';
+import { confirmFirst } from './dialog.js';
+import { $, copyButton, el, hideMessage, icon, showMessage } from './dom.js';
 import { TABS, countStates, countTabs, opensInBrowser, shortName, visibleIds } from './filter.js';
+import { gitText } from './format.js';
 import { watchLog } from './log-view.js';
+import { openButtons } from './open-folder.js';
 import { drawCharts, drawTable } from './overview.js';
+import { createPages } from './pages.js';
+import { createPortsPage } from './ports-page.js';
+import { createProjectsPage } from './projects-page.js';
+import { createSystemPage } from './system-page.js';
 import { addUsage } from './usage.js';
 
-const SECTIONS = ['Projects', 'Databases', 'WAMP', 'Podman', 'Docker', 'Apps'];
+const SECTIONS = ['Projects', 'Databases', 'Web servers', 'WAMP', 'XAMPP', 'Laragon', 'Other services', 'Podman', 'Docker', 'Apps'];
 const SECTION_TAB = { Projects: 'projects', Podman: 'containers', Docker: 'containers' };
 const WORDS = {
   running: 'Running', stopped: 'Stopped', starting: 'Starting', stopping: 'Stopping',
@@ -19,7 +29,7 @@ let shutDown = false;
 const filter = { tab: sessionStorage.getItem('tab') ?? 'all', text: '', state: null };
 
 const byId = (id) => items.find((i) => i.id === id);
-const iconOf = (item) => icon(item.id === 'apache' ? 'server' : ICONS[item.kind]);
+const iconOf = (item) => icon(item.group === 'Web servers' || item.name.startsWith('Apache') ? 'server' : ICONS[item.kind]);
 const canStop = (item) => item.state === 'running';
 const busy = (item) => ['starting', 'stopping', 'unavailable'].includes(item.state);
 const holdsContainers = (item) => isEngine(item) || item.kind === 'group';
@@ -29,23 +39,6 @@ const isEngine = (item) => item.kind === 'docker' || item.kind === 'podman';
 
 $('message-close').onclick = hideMessage;
 
-/** Asks a question. Each answer settles its own question at once, so none is left waiting. */
-function confirmFirst({ title, text, action }) {
-  const dialog = $('confirm-dialog');
-  $('confirm-title').textContent = title;
-  $('confirm-text').textContent = text;
-  $('confirm-yes').textContent = action;
-  dialog.showModal();
-  return new Promise((resolve) => {
-    const answer = (yes) => {
-      dialog.close();
-      resolve(yes);
-    };
-    $('confirm-yes').onclick = () => answer(true);
-    $('confirm-no').onclick = () => answer(false);
-    dialog.oncancel = () => resolve(false); // Escape key
-  });
-}
 $('project-cancel').onclick = () => $('project-dialog').close();
 
 // ---- Light and dark
@@ -122,10 +115,11 @@ $('shut-down').onclick = async () => {
   shutDown = true;
   try {
     await api('POST', '/api/shutdown');
-    showMessage('The panel is shut down. Open it again with the Dev panel shortcut, then reload this page.');
-    document.querySelector('main').inert = true;
+    showMessage('The panel is shut down. Open it again with start-devpanel.cmd or its shortcut, then reload this page.');
+    $('pages').inert = true;
     document.querySelector('.top-actions').inert = true;
-    $('overview').inert = true;
+    document.querySelector('.nav').inert = true;
+    $('allow').hidden = true;
   } catch (error) {
     shutDown = false;
     showMessage(error.message, true);
@@ -302,7 +296,8 @@ function renderList() {
     if (empty) empty.hidden = !offerFirst || !isOpen;
     fill(list, members, shown);
   }
-  $('none').hidden = any;
+  $('nothing').hidden = items.length > 0;
+  $('none').hidden = any || !items.length;
   renderFilters();
 }
 
@@ -312,7 +307,9 @@ let shownHead = '';
 const link = (port, text = `localhost:${port}`) => el('a', { href: `http://localhost:${port}`, target: '_blank', rel: 'noreferrer', textContent: text });
 
 function portFacts(item, fact) {
-  if (item.port) fact('Port', item.kind === 'project' && canStop(item) ? link(item.port) : String(item.port));
+  // A dev server may have picked another port than the one in its settings.
+  if (item.openPort && canStop(item)) fact('Open', link(item.openPort));
+  else if (item.port) fact('Port', item.kind === 'project' && canStop(item) ? link(item.port) : String(item.port));
   if (item.ports?.length) {
     fact(item.ports.length > 1 ? 'Ports' : 'Port', ...item.ports.flatMap((p) => [canStop(item) && opensInBrowser(p) ? link(p.host) : String(p.host), ' ']));
   }
@@ -326,7 +323,7 @@ function portFacts(item, fact) {
 function renderDetail() {
   const item = byId(selectedId);
   if (!item) return;
-  const key = JSON.stringify([item, item.members?.map(byId)]);
+  const key = JSON.stringify([item, item.members?.map(byId), more?.id === item.id && more]);
   if (key === shownHead) return;
   shownHead = key;
 
@@ -348,6 +345,7 @@ function renderDetail() {
     if (!canStop(item)) add('Remove', () => removeProject(item), 'quiet');
     add('Edit', () => openProjectForm(item));
   }
+  if (['service', 'app', 'docker', 'podman'].includes(item.kind)) add(item.added ? 'Remove' : 'Hide', () => hideTool(item), 'quiet');
   if (canStop(item)) {
     if (item.kind === 'group' && !item.complete) add('Start the rest', () => control(item, 'start'), 'primary');
     add('Restart', () => control(item, 'restart'));
@@ -368,18 +366,58 @@ function renderDetail() {
   if (item.folder) fact('Folder', item.folder);
   if (item.image) fact('Image', el('span', { className: 'mono', textContent: item.image }));
   if (item.health) fact('Health', item.health === 'starting' ? 'getting ready' : item.health);
+  if (more?.id === item.id) moreFacts(item, fact);
   $('detail-facts').replaceChildren(...facts);
+}
+
+// ---- Facts that are only read for the selected tool
+
+let more = null; // { id, details?, git?, editors? }
+
+function moreFacts(item, fact) {
+  const { details, git, editors } = more;
+  if (item.kind === 'service') for (const address of details?.addresses ?? []) fact('Connect', el('span', { className: 'mono', textContent: address }), copyButton(address, 'address'));
+  if (details?.logFile) fact('Log', el('span', { className: 'path', textContent: details.logFile, title: details.logFile }));
+  if (git) fact('Git', el('span', { className: 'mono', textContent: git.branch }), ` ${gitText(git)}`);
+  if (item.folder && editors) fact('Open in', ...openButtons(item.folder, editors));
+}
+
+async function loadMore(item) {
+  if (item.kind === 'group' || isEngine(item)) return;
+  try {
+    const answer = item.kind === 'project' ? await api('GET', `/api/projects/${encodeURIComponent(item.id)}/git`) : { details: await api('GET', itemPath(item.id, 'details')) };
+    if (selectedId !== item.id) return;
+    more = { id: item.id, ...answer };
+  } catch (error) {
+    if (selectedId !== item.id) return;
+    more = { id: item.id, problem: error.message };
+  }
+  renderDetail();
+  renderViews();
+}
+
+async function hideTool(item) {
+  try {
+    await api('POST', `/api/tools/${encodeURIComponent(item.id)}/hide`);
+    showMessage(item.added ? `${item.name} was removed from the panel. Nothing on your PC was changed.` : `${item.name} is hidden. Bring it back with Add tool.`);
+  } catch (error) {
+    showMessage(error.message, true);
+  }
 }
 
 // ---- Containers of a group or engine: overview, graphs, and whose log to show
 
 let view = sessionStorage.getItem('view') ?? 'containers';
+let containerView = 'logs';
 let source = null; // the tool or container whose log is shown
 const viewButtons = [...document.querySelectorAll('[data-view]')];
 for (const button of viewButtons) {
   button.onclick = () => {
-    view = button.dataset.view;
+    const item = byId(selectedId);
+    if (item.kind === 'container') containerView = button.dataset.view;
+    else view = button.dataset.view;
     sessionStorage.setItem('view', view);
+    if (button.dataset.view === 'details') loadMore(item);
     renderViews();
   };
 }
@@ -391,14 +429,21 @@ function renderViews() {
   const item = byId(selectedId);
   if (!item) return;
   const several = holdsContainers(item);
-  const showLogs = !several || view === 'logs';
+  const single = item.kind === 'container';
+  const current = single ? containerView : several ? view : 'logs';
+  const showLogs = current === 'logs';
   const members = several ? containersOf(item) : [];
-  $('views').hidden = !several;
-  for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.view === view));
-  $('containers').hidden = showLogs;
+  $('views').hidden = !several && !single;
+  for (const button of viewButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.view === current));
+    button.hidden = button.dataset.view === (single ? 'containers' : 'details');
+  }
+  $('containers').hidden = current !== 'containers';
+  $('details').hidden = current !== 'details';
+  if (current === 'details') renderContainerDetails(item);
   $('log-tools').hidden = $('log-frame').hidden = !showLogs;
 
-  const running = (item.kind === 'container' ? [item] : several && !showLogs ? members : []).filter(canStop).map((i) => i.id);
+  const running = (single ? [item] : several && !showLogs ? members : []).filter(canStop).map((i) => i.id);
   $('charts').hidden = running.length === 0;
   if (running.length) drawCharts(running);
 
@@ -410,6 +455,16 @@ function renderViews() {
     $('containers-empty').textContent = canStop(item) ? `${item.name} has no containers yet.` : `${item.name} is not running. Start it to see its containers.`;
   }
   renderSources(item, members);
+}
+
+let shownDetails = '';
+function renderContainerDetails(item) {
+  const mine = more?.id === item.id ? more : null;
+  const key = JSON.stringify([item.id, mine]);
+  if (key === shownDetails) return;
+  shownDetails = key;
+  if (mine?.details) drawContainerDetails(mine.details);
+  else $('details').replaceChildren(el('p', { className: 'muted', textContent: mine?.problem ?? 'Loading' }));
 }
 
 /** The list that chooses whose log to show, for tools with several containers. */
@@ -438,6 +493,8 @@ function select(id) {
   selectedId = id;
   shownHead = '';
   sessionStorage.setItem('selected', id);
+  more = null;
+  loadMore(byId(id));
   renderList();
   renderDetail();
   showLogOf(id);
@@ -446,6 +503,8 @@ function select(id) {
 
 /** Selects a tool on request. Narrow screens show the list and the tool one at a time. */
 function open(id) {
+  if (!byId(id)) return showMessage('That tool is no longer in the panel.');
+  pages.go('tools');
   select(id);
   document.body.classList.add('show-detail');
   if ($('back').checkVisibility()) $('detail-name').focus();
@@ -460,15 +519,17 @@ $('back').onclick = () => {
 const form = $('project-form');
 let editing = null;
 
-function openProjectForm(item = null) {
+/** `preset` fills in a project that was found but not added yet. */
+function openProjectForm(item = null, preset = null) {
   editing = item;
   form.reset();
   $('project-title').textContent = item ? `Edit ${item.name}` : 'Add project';
   $('project-error').hidden = true;
   $('suggestions').hidden = true;
-  if (item) for (const key of ['name', 'folder', 'command', 'port']) form.elements[key].value = item[key] ?? '';
+  const given = item ?? preset;
+  if (given) for (const key of ['name', 'folder', 'command', 'port']) form.elements[key].value = given[key] ?? '';
   $('project-dialog').showModal();
-  if (item) suggest();
+  if (given) suggest();
 }
 
 async function suggest() {
@@ -512,11 +573,46 @@ async function removeProject(item) {
   }
 }
 
+// ---- Pages, problems and permission
+
+const alerts = createAlerts({ onOpen: open });
+const pages = createPages({
+  tools: {}, projects: createProjectsPage({ onAdd: (preset) => openProjectForm(null, preset), onOpenTool: open }),
+  ports: createPortsPage({ onOpenTool: open }), system: createSystemPage(),
+});
+let added = null; // a new tool, to open once it is in the list
+createAddTool({ onAdded: (id) => { hideMessage(); if (byId(id)) open(id); else added = id; } });
+
+function renderAllow(names) {
+  const known = names.join('|');
+  $('allow').hidden = !names.length || localStorage.getItem('allow-later') === known;
+  $('allow-text').textContent = `Windows does not let you start or stop ${names.length > 2 ? `${names[0]} and ${names.length - 1} other services` : names.join(' and ')} from here yet. Allow it once, and Windows will not ask again.`;
+  $('allow-close').onclick = () => { localStorage.setItem('allow-later', known); $('allow').hidden = true; };
+}
+$('allow-yes').onclick = async () => {
+  try {
+    await api('POST', '/api/permissions');
+    showMessage('A setup window opened. Choose Yes when Windows asks. This page notices when it is done.');
+  } catch (error) {
+    showMessage(error.message, true);
+  }
+};
+
 // ---- Live state
+
+let lastProblem = null;
 
 function applyState(state) {
   items = state.items;
-  if (state.configError) showMessage(state.configError, true);
+  alerts.update(items);
+  const problem = state.configError ?? (state.problems.length ? `${state.problems.join(' ')} Some tools may be missing. Try Add tool, then Look for new tools.` : null);
+  if (problem && problem !== lastProblem) showMessage(problem, true); // once, so it stays away when dismissed
+  lastProblem = problem;
+  renderAllow(state.notAllowed);
+  $('nothing').textContent = state.looking ? 'Looking for your development tools.' : 'No development tools were found on this PC. Use Add tool to choose your own.';
+  if (added && byId(added)) { open(added); added = null; }
+  document.querySelector('.detail').hidden = !items.length;
+  if (!items.length) { selectedId = null; return renderList(); }
   if (!byId(selectedId)) {
     const remembered = sessionStorage.getItem('selected');
     select((byId(remembered) ?? items.find((i) => i.state === 'running') ?? items[0]).id);
@@ -531,7 +627,7 @@ async function connect() {
   while (!shutDown) {
     try {
       await readStream('/api/events', (state) => {
-        if (lost) hideMessage();
+        if (lost) { hideMessage(); alerts.reset(); }
         lost = false;
         if (state.items) return applyState(state);
         addUsage(state.usage);
@@ -541,7 +637,7 @@ async function connect() {
       if (!lost) console.warn('Live updates ended:', error); // the message is shown below
     }
     if (shutDown) return;
-    if (!lost) showMessage('The panel is not running, so this page is out of date. Open it with the Dev panel shortcut. This page reconnects by itself.', true);
+    if (!lost) showMessage('The panel is not running, so this page is out of date. Open it with start-devpanel.cmd or its shortcut. This page reconnects by itself.', true);
     lost = true;
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }

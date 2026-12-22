@@ -1,13 +1,14 @@
 import { readdirSync } from 'node:fs';
 import { request } from 'node:http';
 import { PassThrough } from 'node:stream';
+import { readContainerDetails } from '../details.js';
 import { UserError } from '../errors.js';
 import { readLines } from '../logs/lines.js';
 
 /** Both engines answer the same HTTP API on a named pipe. Only turning the engine itself on and off differs. */
 export const ENGINES = {
-  docker: { key: 'docker', name: 'Docker Desktop', group: 'Docker', exe: 'docker.exe', pipe: 'dockerDesktopLinuxEngine', control: ['desktop'], help: 'Open Docker Desktop to see why.' },
-  podman: { key: 'podman', name: 'Podman', group: 'Podman', exe: 'podman.exe', pipe: 'podman-machine-default', control: ['machine'], help: 'Run "podman machine start" in a terminal to see why.' },
+  docker: { key: 'docker', name: 'Docker Desktop', group: 'Docker', exe: 'docker.exe', pipes: /^dockerDesktop(Linux|Windows)Engine$/, control: ['desktop'], help: 'Open Docker Desktop to see why.' },
+  podman: { key: 'podman', name: 'Podman', group: 'Podman', exe: 'podman.exe', pipes: /^podman-/, control: ['machine'], help: 'Run "podman machine start" in a terminal to see why.' },
 };
 const LABEL = 'com.docker.compose.';
 const STATES = {
@@ -87,14 +88,21 @@ function splitLog(source, out, err) {
 
 /** Controls one container engine and its containers. It never deletes anything. */
 export function createEngineAdapter({ run, engine, answerMs = 2500 }) {
-  const socketPath = `\\\\.\\pipe\\${engine.pipe}`;
+  let socketPath = null;
+  let program = engine.exe;
   let found = [];
   let last = { state: 'stopped' };
   let installed = null;
 
   // Listing pipes does not open one. Running docker.exe instead would open Docker's settings
   // file, and Docker Desktop fails to start if that file is open at the wrong moment.
-  const isOn = () => readdirSync('\\\\.\\pipe\\').includes(engine.pipe);
+  function isOn() {
+    const pipes = readdirSync('\\\\.\\pipe\\').filter((name) => engine.pipes.test(name)).sort();
+    // Podman names the pipe after its machine, which people may call anything.
+    const pipe = pipes.find((name) => name.endsWith('-default')) ?? pipes[0];
+    socketPath = pipe ? `\\\\.\\pipe\\${pipe}` : null;
+    return Boolean(pipe);
+  }
 
   function call(method, path, timeoutMs) {
     return new Promise((resolve, reject) => {
@@ -119,7 +127,7 @@ export function createEngineAdapter({ run, engine, answerMs = 2500 }) {
   async function check() {
     if (!isOn()) {
       found = [];
-      installed ||= (await run('where.exe', [engine.exe], { timeoutMs: answerMs })).code === 0;
+      installed ||= program !== engine.exe || (await run('where.exe', [engine.exe], { timeoutMs: answerMs })).code === 0;
       return installed ? { state: 'stopped' } : { state: 'unavailable', detail: 'Not installed' };
     }
     try {
@@ -148,7 +156,7 @@ export function createEngineAdapter({ run, engine, answerMs = 2500 }) {
   }
 
   async function controlEngine(action, seconds) {
-    const result = await run(engine.exe, [...engine.control, action], { timeoutMs: seconds * 1000 });
+    const result = await run(program, [...engine.control, action], { timeoutMs: seconds * 1000 });
     if (result.code === 0) return;
     if (result.timedOut) throw new UserError(`${engine.name} did not ${action} within ${seconds} seconds. ${engine.help}`, 504);
     const reason = (result.stderr || result.stdout).split(/\r?\n/).find((l) => l.trim())?.replace(/^Error:\s*/, '');
@@ -157,6 +165,7 @@ export function createEngineAdapter({ run, engine, answerMs = 2500 }) {
 
   return {
     async status(items) {
+      program = items[0]?.exe ?? program;
       const now = await check();
       last = { state: now.state };
       return new Map(items.map((item) => [item.id, now]));
@@ -173,6 +182,12 @@ export function createEngineAdapter({ run, engine, answerMs = 2500 }) {
         } catch { /* it just stopped, or is slow: the graph shows a gap */ }
       }));
       return result;
+    },
+    /** Connection, settings, storage and restarts of one container. */
+    async details(item) {
+      const answer = await call('GET', `/containers/${item.containerId}/json`, answerMs * 2).catch(() => null);
+      if (answer?.status !== 200) throw new UserError(`${engine.name} did not answer about ${item.name}.`, 502);
+      return readContainerDetails(JSON.parse(answer.text));
     },
     start: (item) => (item.kind === 'container' ? controlContainer(item, 'start') : controlEngine('start', 180)),
     stop: (item) => (item.kind === 'container' ? controlContainer(item, 'stop') : controlEngine('stop', 120)),

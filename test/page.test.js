@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { countStates, countTabs, opensInBrowser, shortName, visibleIds } from '../public/filter.js';
+import { countStates, countTabs, opensInBrowser, portsToShow, shortName, visibleIds } from '../public/filter.js';
+import { newProblems } from '../public/problems.js';
 import { CPU, MEMORY, addUsage, axisTop, formatBytes, formatPercent, latest, seriesOf } from '../public/usage.js';
+import { ago, duration, gitText } from '../public/format.js';
 import { continues, levelOf } from '../public/log-level.js';
 
 const ITEMS = [
@@ -101,4 +103,39 @@ test('writes amounts briefly and ends the axis on a round number', () => {
   assert.deepEqual([axisTop(0), axisTop(3.2), axisTop(10), axisTop(130)], [1, 5, 10, 200]);
   assert.equal(axisTop(209276928, { bytes: true }), 200 * 1024 ** 2);
   assert.equal(axisTop(800 * 1024 ** 2, { bytes: true }), 1000 * 1024 ** 2);
+});
+
+test('reports what broke, but not what was stopped from the panel', () => {
+  const of = (before, after) => newProblems([{ id: 'x', name: 'X', kind: 'service', ...before }], [{ id: 'x', name: 'X', kind: 'service', ...after }]).map((p) => p.text);
+  assert.deepEqual(of({ state: 'running' }, { state: 'stopped' }), ['Stopped outside the panel']);
+  assert.deepEqual(of({ state: 'stopping' }, { state: 'stopped' }), []);
+  assert.deepEqual(of({ state: 'running', kind: 'project' }, { state: 'failed', kind: 'project', detail: 'Stopped with exit code 1' }), ['Stopped with exit code 1']);
+  assert.deepEqual(of({ state: 'failed' }, { state: 'failed' }), []);
+  assert.deepEqual(of({ state: 'running', kind: 'container' }, { state: 'starting', kind: 'container' }), ['Ended and is being restarted by its engine']);
+  assert.deepEqual(of({ state: 'running', kind: 'container' }, { state: 'stopped', kind: 'container' }), []);
+  assert.deepEqual(newProblems([], [{ id: 'x', kind: 'container', state: 'failed' }]), []);
+});
+
+test('lists the ports a developer cares about, and any port that is searched', () => {
+  const ports = [{ port: 135, program: 'svchost', system: true }, { port: 3000, program: 'node' }, { port: 5432, program: 'postgres', tool: { name: 'PostgreSQL 15' } }];
+  const shown = (o) => portsToShow(ports, o).map((p) => p.port);
+  assert.deepEqual(shown({}), [3000, 5432]);
+  assert.deepEqual(shown({ windows: true }), [135, 3000, 5432]);
+  assert.deepEqual([shown({ text: '13' }), shown({ text: 'NODE' }), shown({ text: 'sql' })], [[135], [3000], [5432]]);
+});
+
+test('writes times and Git states in words', () => {
+  assert.deepEqual([ago(0, 30000), ago(0, 6e4), ago(0, 7.3e6), ago(0, 864e5 * 40)], ['just now', '1 minute ago', '2 hours ago', '1 month ago']);
+  assert.deepEqual([duration(59), duration(3660), duration(90000 * 2)], ['0 minutes', '1 hour 1 minute', '2 days 2 hours']);
+  assert.equal(gitText({ changes: 1, ahead: 2, behind: 0 }), '1 uncommitted change, 2 to push');
+  assert.equal(gitText({ changes: 0, ahead: 0, behind: 0 }), 'No changes');
+});
+
+test('every id the page scripts use is on the page', () => {
+  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const ids = new Set([...page.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
+  const folder = new URL('../public/', import.meta.url);
+  for (const file of readdirSync(folder).filter((f) => f.endsWith('.js'))) {
+    for (const [, id] of readFileSync(new URL(file, folder), 'utf8').matchAll(/\$\('([^']+)'\)/g)) assert.ok(ids.has(id), `${file}: ${id}`);
+  }
 });

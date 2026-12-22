@@ -6,15 +6,15 @@ import { join } from 'node:path';
 import { createConfig } from '../server/config.js';
 import { tempDir } from './helpers.js';
 
-const defaultsPath = fileURLToPath(new URL('../config.default.json', import.meta.url));
+const TOOLS = JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/tools.json', import.meta.url)), 'utf8')).items;
 const setup = (t) => {
   const dir = tempDir(t);
   const userPath = join(dir, 'data', 'config.json');
-  return { dir, userPath, open: () => createConfig({ defaultsPath, userPath }) };
+  return { dir, userPath, open: () => createConfig({ tools: () => TOOLS, userPath }) };
 };
 const find = (c, id) => c.items().find((i) => i.id === id);
 
-test('first run has the fourteen built-in tools with only three ticked', (t) => {
+test('first run has the tools that were found, with their own ticks', (t) => {
   const { open, userPath } = setup(t);
   const c = open();
   assert.equal(c.error, null);
@@ -109,4 +109,42 @@ test('remembers ticked container groups, which are not in the list of tools', (t
   assert.deepEqual(open().tickedGroups(), ['group:podman:shop']);
   open().setInclude('group:podman:shop', false, true);
   assert.deepEqual(open().tickedGroups(), []);
+});
+
+test('adds a service or an app by hand, once, and forgets it when removed', (t) => {
+  const { open, dir } = setup(t);
+  const exe = join(dir, 'My Tool.exe');
+  writeFileSync(exe, '');
+  const c = open();
+  const app = c.addTool({ kind: 'app', name: 'My Tool', exe: `"${exe}"` });
+  const service = c.addTool({ kind: 'service', name: 'Queue', service: 'MyQueue' });
+  assert.deepEqual([find(open(), app.id).exe, find(open(), app.id).group, find(open(), service.id).group], [exe, 'Apps', 'Other services']);
+  assert.throws(() => c.addTool({ kind: 'service', name: 'Again', service: 'myqueue' }), /already/);
+  c.hide(service.id);
+  assert.equal(find(open(), service.id), undefined);
+  assert.deepEqual(open().hidden(), []);
+});
+
+test('refuses tools that make no sense', (t) => {
+  const c = setup(t).open();
+  for (const bad of [{}, { kind: 'app', name: 'x', exe: 'C:\\nope.exe' }, { kind: 'app', name: 'x', exe: 'relative.exe' }, { kind: 'service', name: 'x', service: 'a"b' }, { kind: 'service', name: '', service: 'a' }]) {
+    assert.throws(() => c.addTool(bad));
+  }
+});
+
+test('hides a found tool, takes it out of Start all, and can show it again', (t) => {
+  const { open } = setup(t);
+  open().hide('postgres');
+  assert.equal(find(open(), 'postgres'), undefined);
+  assert.deepEqual(open().hidden(), [{ id: 'postgres', name: 'PostgreSQL 15' }]);
+  open().show('postgres');
+  assert.equal(find(open(), 'postgres').include, false);
+});
+
+test('removing a project keeps the other settings', (t) => {
+  const { open, dir } = setup(t);
+  const c = open();
+  c.setProjectsFolder(dir);
+  c.removeProject(c.addProject({ name: 'x', folder: dir, command: 'x' }).id);
+  assert.equal(open().projectsFolder, dir);
 });

@@ -1,4 +1,4 @@
-export const TABS = [['all', 'All'], ['projects', 'Projects'], ['databases', 'Databases'], ['containers', 'Containers'], ['apps', 'Apps']];
+export const TABS = [['all', 'All'], ['projects', 'Projects'], ['databases', 'Services'], ['containers', 'Containers'], ['apps', 'Apps']];
 const KIND_TAB = { project: 'projects', service: 'databases', docker: 'containers', podman: 'containers', group: 'containers', container: 'containers', app: 'apps' };
 
 export const tabOf = (item) => KIND_TAB[item.kind];
@@ -41,3 +41,10 @@ export function shortName({ name, project }) {
 // Ports that speak their own language, so a link in the browser would only show an error.
 const NOT_WEB = new Set([1433, 1521, 3306, 5432, 5672, 6379, 9042, 9092, 11211, 27017]);
 export const opensInBrowser = ({ inside }) => !NOT_WEB.has(inside);
+
+/** Which ports to list for a search. Windows' own are left out unless asked for or searched. */
+export function portsToShow(ports, { text = '', windows = false }) {
+  const query = text.trim().toLowerCase();
+  if (query) return ports.filter((p) => String(p.port).startsWith(query) || p.program.toLowerCase().includes(query) || p.tool?.name.toLowerCase().includes(query));
+  return ports.filter((p) => windows || !p.system);
+}

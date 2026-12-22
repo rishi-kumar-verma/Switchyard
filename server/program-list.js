@@ -1,17 +1,47 @@
 import { spawn } from 'node:child_process';
 
-// Answers each input line with the names of all running programs, on one line.
+// Answers each input line with one line:
+//   (empty)     the names of all running programs
+//   p 12,34     name, path, start time and session of these processes
+//   t           the programs using the most memory
+//   v <path>    the version written in a program file
 const SCRIPT = `
 $ErrorActionPreference = 'SilentlyContinue'
-while ($null -ne [Console]::In.ReadLine()) {
-  $names = [Diagnostics.Process]::GetProcesses() | ForEach-Object { $_.ProcessName } | Sort-Object -Unique
-  [Console]::Out.WriteLine($names -join '|')
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+[Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $answer = ''
+  if ($line -match '^p ([0-9,]+)$') {
+    $list = foreach ($id in $Matches[1].Split(',')) {
+      $p = $null; $path = $null; $started = $null
+      try { $p = [Diagnostics.Process]::GetProcessById([int]$id) } catch { continue }
+      try { $path = $p.MainModule.FileName } catch {}
+      try { $started = [string]$p.StartTime.ToUniversalTime().Ticks } catch {}
+      @{ pid = $p.Id; name = $p.ProcessName; path = $path; started = $started; session = $p.SessionId }
+    }
+    $answer = ConvertTo-Json -Compress -InputObject @($list)
+  } elseif ($line -eq 't') {
+    $use = @{}
+    foreach ($p in [Diagnostics.Process]::GetProcesses()) {
+      if ($p.Id -le 4 -or $p.ProcessName -eq 'Memory Compression') { continue }
+      if (-not $use.ContainsKey($p.ProcessName)) { $use[$p.ProcessName] = @{ name = $p.ProcessName; bytes = [long]0; count = 0 } }
+      $use[$p.ProcessName].bytes += $p.WorkingSet64
+      $use[$p.ProcessName].count++
+    }
+    $list = $use.Values | Sort-Object { -$_.bytes } | Select-Object -First 8
+    $answer = ConvertTo-Json -Compress -InputObject @($list)
+  } elseif ($line.StartsWith('v ')) {
+    $answer = [string][Diagnostics.FileVersionInfo]::GetVersionInfo($line.Substring(2)).ProductVersion
+  } else {
+    $answer = ([Diagnostics.Process]::GetProcesses() | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) -join '|'
+  }
+  [Console]::Out.WriteLine($answer)
 }`;
 
 /**
- * Lists running programs through one helper that stays open. Asking it takes about
- * 20 ms, against more than a second for tasklist.exe. It ends by itself when the
- * panel does, because its input closes.
+ * Answers questions about running programs through one helper that stays open. Asking it
+ * takes about 20 ms, against more than a second for tasklist.exe. It ends by itself when
+ * the panel does, because its input closes.
  */
 export function createProgramList({ script = SCRIPT, timeoutMs = 5000 } = {}) {
   let helper = null;
@@ -36,35 +66,47 @@ export function createProgramList({ script = SCRIPT, timeoutMs = 5000 } = {}) {
       if (newline < 0) return;
       const line = opened.text.slice(0, newline).trim();
       opened.text = opened.text.slice(newline + 1);
-      opened.answer?.(new Set(line.toLowerCase().split('|')));
+      opened.answer?.(line);
     });
     return opened;
   }
 
-  async function ask() {
+  async function send(question) {
     helper ??= open();
     const asked = helper;
     let timer;
-    const names = await new Promise((resolve) => {
+    const line = await new Promise((resolve) => {
       asked.answer = resolve;
       timer = setTimeout(() => {
         asked.child.kill();
+        // A new helper is needed: this one's late answer would be taken for the next one.
+        if (helper === asked) helper = null;
         resolve(null);
       }, timeoutMs);
-      asked.child.stdin.write('\n');
+      asked.child.stdin.write(`${question}\n`);
     });
     clearTimeout(timer);
     asked.answer = null;
-    return names;
+    return line;
+  }
+
+  /** One question at a time. Answers null if Windows did not reply. */
+  function ask(question, read) {
+    const result = queue.then(() => send(question)).then((line) => {
+      if (line === null) return null;
+      try { return read(line); } catch { return null; }
+    });
+    queue = result.catch(() => {});
+    return result;
   }
 
   return {
-    /** Lower-case names without ".exe", or null if Windows did not answer. */
-    names() {
-      const result = queue.then(ask);
-      queue = result.catch(() => {});
-      return result;
-    },
+    /** Lower-case names without ".exe". */
+    names: () => ask('', (line) => new Set(line.toLowerCase().split('|'))),
+    /** pid -> { name, path, started, session } */
+    details: (pids) => (pids.length ? ask(`p ${pids.filter(Number.isInteger).join(',')}`, (line) => new Map(JSON.parse(line).map((p) => [p.pid, p]))) : Promise.resolve(new Map())),
+    heaviest: () => ask('t', JSON.parse),
+    fileVersion: (path) => ask(`v ${path.replace(/[\r\n]/g, '')}`, (line) => line || null),
     pid: () => helper?.child.pid,
     close() {
       helper?.child.kill();

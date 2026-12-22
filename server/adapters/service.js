@@ -10,16 +10,18 @@ const NOT_INSTALLED = 1060;
 const ALREADY = { start: 1056, stop: 1062 };
 const GOAL = { start: 'running', stop: 'stopped' };
 
-const SETUP_NEEDED = 'Windows refused: your account may not control this service yet. Double-click setup-permissions.cmd in the panel folder once, then try again.';
+const SETUP_NEEDED = 'Windows refused: your account may not control this service yet. Choose "Allow control" at the top of the page, or double-click setup-permissions.cmd in the panel folder, then try again.';
 
 /** Controls Windows services through sc.exe. */
 export function createServiceAdapter({ run, pollMs = 400, timeoutMs = 30000 }) {
   async function query(item) {
     const { code, stdout } = await run('sc.exe', ['query', item.service]);
     if (code === NOT_INSTALLED) return { state: 'unavailable', detail: 'Not installed' };
-    const state = STATES[/STATE\s*:\s*(\d+)/.exec(stdout)?.[1]];
+    // Windows translates the labels, so go by position: type, state, exit code.
+    const [, stateCode, exitCode] = [...stdout.matchAll(/^[ \t]+[^:\r\n]+:\s*([0-9a-fx]+)/gim)].map((m) => m[1]);
+    const state = STATES[stateCode];
     if (!state) return { state: 'unavailable', detail: 'Windows did not report a state' };
-    return { state, exitCode: Number(/WIN32_EXIT_CODE\s*:\s*(\d+)/.exec(stdout)?.[1] ?? 0) };
+    return { state, exitCode: Number(exitCode) || 0 };
   }
 
   async function control(action, item) {

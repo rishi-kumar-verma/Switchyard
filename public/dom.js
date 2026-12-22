@@ -24,3 +24,13 @@ export function showMessage(text, bad = false) {
   $('message-text').textContent = text;
 }
 export const hideMessage = () => { $('message').hidden = true; };
+
+/** A small button that copies text and says so. */
+export function copyButton(text, what) {
+  const button = el('button', { type: 'button', className: 'icon quiet copy', title: `Copy the ${what}`, ariaLabel: `Copy the ${what}`, onclick: async () => {
+    await navigator.clipboard.writeText(text);
+    button.replaceChildren(icon('check'));
+    setTimeout(() => button.replaceChildren(icon('copy')), 1500);
+  } }, icon('copy'));
+  return button;
+}

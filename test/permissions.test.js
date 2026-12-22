@@ -1,11 +1,9 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { run } from '../server/run.js';
 
 const library = fileURLToPath(new URL('../scripts/service-permissions.ps1', import.meta.url));
-const config = JSON.parse(readFileSync(new URL('../config.default.json', import.meta.url), 'utf8'));
 const SID = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
 const ENTRY = `(A;;RPWP;;;${SID})`;
 // Recorded from this PC. All six services had this same text.
@@ -42,10 +40,12 @@ describe('service permissions', { concurrency: 3 }, () => {
     }
   });
 
-  test('covers exactly the six services the panel controls', async () => {
-    const expected = config.items.filter((i) => i.kind === 'service').map((i) => i.service).sort();
-    assert.deepEqual((await ps('$PanelServices')).out.split(/\r?\n/).sort(), expected);
-    assert.equal(expected.length, 6);
+  test('covers the services the panel finds on this PC, and only plain names', async () => {
+    const list = await run(process.execPath, [fileURLToPath(new URL('../scripts/list-services.js', import.meta.url))]);
+    assert.equal(list.code, 0);
+    assert.equal((await ps('(Get-PanelServices) -join "|"')).out, list.stdout.trim().split(/\r?\n/).join('|'));
+    assert.equal((await ps(`(Confirm-ServiceNames 'MSSQL$X','My Service') -join '|'`)).out, 'MSSQL$X|My Service');
+    for (const name of ['a" -Command calc', 'a;b', 'a|b']) assert.notEqual((await ps(`Confirm-ServiceNames '${name}'`)).code, 0, name);
   });
 });
 

@@ -35,7 +35,7 @@ async function engineOn(t, handle, { ran = OK, installed = true } = {}) {
     calls.push([file, ...args].join(' '));
     return file === 'where.exe' ? { ...OK, code: installed ? 0 : 1 } : ran;
   };
-  const adapter = createEngineAdapter({ run, engine: { ...ENGINES.podman, pipe }, answerMs: 300 });
+  const adapter = createEngineAdapter({ run, engine: { ...ENGINES.podman, pipes: new RegExp(`^${pipe}$`) }, answerMs: 300 });
   return { adapter, asked, calls, close, status: async () => (await adapter.status([item])).get('podman') };
 }
 const json = (value, status = 200) => (_req, res) => { res.writeHead(status); res.end(JSON.stringify(value)); };
@@ -196,4 +196,19 @@ test('reads usage of running containers only, and leaves out one that does not a
   await status();
   assert.deepEqual([...await adapter.usage()], [['container:podman:web', { cpuNs: 7, memory: 70, rx: 11, tx: 22 }]]);
   assert.ok(!asked.some((a) => a.includes('/off/')));
+});
+
+test('knows the pipes of any Podman machine and of Docker Desktop, but not each other\'s', () => {
+  for (const name of ['podman-machine-default', 'podman-work']) assert.ok(ENGINES.podman.pipes.test(name));
+  for (const name of ['docker_engine', 'dockerDesktopLinuxEngine']) assert.ok(!ENGINES.podman.pipes.test(name));
+  assert.ok(ENGINES.docker.pipes.test('dockerDesktopLinuxEngine'));
+  assert.ok(!ENGINES.docker.pipes.test('docker_engine')); // Podman answers on this one too
+});
+
+test('uses the program where it was found, even when it is not on PATH', async (t) => {
+  const { adapter, calls, close } = await engineOn(t, json([]));
+  await close();
+  await adapter.status([{ ...item, exe: 'D:\\Podman\\podman.exe' }]);
+  await adapter.start(item);
+  assert.deepEqual(calls, ['D:\\Podman\\podman.exe machine start']);
 });

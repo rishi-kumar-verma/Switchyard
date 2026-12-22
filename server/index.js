@@ -8,10 +8,15 @@ import { createEngineAdapter, ENGINES } from './adapters/engine.js';
 import { createProjectAdapter } from './adapters/project.js';
 import { createServiceAdapter } from './adapters/service.js';
 import { createConfig } from './config.js';
+import { createDetector } from './detect.js';
 import { createPanelServer } from './http.js';
 import { createManager } from './manager.js';
+import { createPermissions } from './permissions.js';
+import { createPorts } from './ports.js';
 import { createProgramList } from './program-list.js';
+import { createProjects } from './projects.js';
 import { run } from './run.js';
+import { createSystemInfo } from './system.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const port = Number(process.env.DEVPANEL_PORT ?? 4600);
@@ -37,7 +42,8 @@ function panelAlreadyRunning() {
   });
 }
 
-const config = createConfig({ defaultsPath: join(root, 'config.default.json'), userPath: join(dataDir, 'config.json') });
+const detector = createDetector({ run });
+const config = createConfig({ tools: detector.items, userPath: join(dataDir, 'config.json') });
 const project = createProjectAdapter({
   run, dataDir,
   onLog: (id, text, stream) => manager.log(id, text, stream),
@@ -53,6 +59,11 @@ const manager = createManager({
   },
 });
 
+const permissions = createPermissions({
+  run, root, account: detector.account, onChange: () => manager.notify(true),
+  services: () => config.items().filter((i) => i.kind === 'service'),
+});
+
 let closing = false;
 async function shutDown() {
   if (closing) return;
@@ -64,7 +75,9 @@ async function shutDown() {
 }
 
 const server = createPanelServer({
-  manager, config, token: randomBytes(32).toString('base64url'), publicDir: join(root, 'public'), onShutdown: shutDown,
+  manager, config, token: randomBytes(32).toString('base64url'), publicDir: join(root, 'public'), onShutdown: shutDown, detector, permissions,
+  ports: createPorts({ run, details: programList.details }), system: createSystemInfo({ run, programs: programList }),
+  projects: createProjects({ run, config, editors: () => detector.items().filter((i) => i.editor) }),
 });
 
 server.once('error', async (error) => {
@@ -84,7 +97,13 @@ server.listen(port, '127.0.0.1', async () => {
   console.log(`Dev panel is running at ${url}`);
   console.log('Keep this window open. Closing it also stops the projects started from the panel.');
   if (config.error) console.error(config.error);
+  const { rest } = await detector.refresh();
+  manager.poll().catch(() => {});
   openBrowser();
+  permissions.check().catch(() => {});
+  await rest; // unusual folders, found through the Start menu
+  await manager.poll().catch(() => {});
+  manager.notify(true);
 });
 
 // SIGHUP is what Windows sends when this console window is closed.
